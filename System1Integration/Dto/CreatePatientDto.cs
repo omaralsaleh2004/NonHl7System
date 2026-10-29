@@ -12,12 +12,15 @@ namespace System1Integration.Dto
         [StringLength(100)]
         public string LastName { get; set; } = string.Empty;
 
-        [Required]
         public DateOnly? DateOfBirth { get; set; }
 
-        [Required]
+
         [RegularExpression("^[MF]$",
         ErrorMessage = "Gender must be M or F.")]
         public string? Gender { get; set; }
+
+        public string? Address { get; set; }
+
+        public string? PhoneNumber { get; set; }
     }
 }

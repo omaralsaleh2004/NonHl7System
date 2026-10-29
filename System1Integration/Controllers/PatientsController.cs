@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR.Protocol;
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json;
 using System1Integration.Data;
@@ -29,11 +30,11 @@ namespace System1Integration.Controllers
         [Produces("application/json")]
         public async Task<IActionResult> CreatePatient([FromBody] CreatePatientDto patient)
         {
-            var soupUrl = _configuration["IntegrationSoup:Url"];
+            var integrationUrl = _configuration["IntegrationMiddleware:Url"]!;
 
-            if (string.IsNullOrWhiteSpace(soupUrl))
+            if (string.IsNullOrWhiteSpace(integrationUrl))
             {
-                return StatusCode(500, "Integration soup URL is not configured.");
+                return StatusCode(500, "Integration middleware URL is not configured.");
             }
 
             var sourcePatientId = Guid.NewGuid().ToString();
@@ -48,7 +49,9 @@ namespace System1Integration.Controllers
                     FirstName = patient.FirstName,
                     LastName = patient.LastName,
                     DateOfBirth = patient.DateOfBirth,
-                    Gender = patient.Gender
+                    Gender = patient.Gender,
+                    PhoneNumber = patient.PhoneNumber,
+                    Address = patient.Address
                 }
             };
 
@@ -56,7 +59,7 @@ namespace System1Integration.Controllers
             {
                 MessageId = messageId,
                 PatientIdentifier = sourcePatientId,
-                MessageType = "CreatePatient",
+                MessageType = "ADT^A01",
                 Payload = JsonSerializer.Serialize(integrationRequest),
                 Status = "Pending",
                 CreatedAt = DateTime.UtcNow
@@ -68,7 +71,8 @@ namespace System1Integration.Controllers
 
             try
             {
-                var response = await _httpClient.PostAsJsonAsync(soupUrl, integrationRequest);
+                integrationUrl = integrationUrl + "/api/Adt/adt-a01";
+                var response = await _httpClient.PostAsJsonAsync(integrationUrl, integrationRequest);
 
                 if (!response.IsSuccessStatusCode)
                 {
@@ -86,13 +90,36 @@ namespace System1Integration.Controllers
                         details
                     });
                 }
+                var middlewareResult = await response.Content.ReadFromJsonAsync<JsonElement>();
 
+                var middlewareStatus =
+                middlewareResult.GetProperty("status").GetString();
+
+                if (middlewareStatus != "Completed")
+                {
+                    requestMessage.Status = "Failed";
+                }
+
+                requestMessage.Status = "Completed";
+
+                var responseMessage = new ResponseMessage
+                {
+                    MessageId = messageId,
+                    Success = middlewareStatus == "Completed",
+                    ResponsePayload = middlewareResult.ToString(),
+                    ErrorMessage = middlewareResult.TryGetProperty("message", out var message) ? message.GetString() : null
+                };
+
+                requestMessage.RespondedAt = DateTime.Now;
+                _context.ResponseMessages.Add(responseMessage);
+                await _context.SaveChangesAsync();
                 return Accepted(new
                 {
                     message = "Request accepted by Integration Soup.",
                     messageId,
                     sourcePatientId,
-                    status = requestMessage.Status
+                    status = requestMessage.Status,
+                    middlewareResponse = middlewareResult
                 });
 
 
@@ -113,32 +140,6 @@ namespace System1Integration.Controllers
             }
 
         }
-        [HttpPost("response")]
-        public async Task<IActionResult> ReceiveResponse(
-            [FromBody] ResponseMessageDto response)
-        {
 
-            Console.WriteLine("TEST TEST TEST TEST");
-            var request = await _context.RequestMessages
-                .FirstOrDefaultAsync(x => x.MessageId == response.MessageId);
-
-            if (request == null)
-                return NotFound("Request not found.");
-
-            _context.ResponseMessages.Add(new ResponseMessage
-            {
-                MessageId = response.MessageId,
-                Success = response.Success,
-                ResponsePayload = response.ResponsePayload,
-                ErrorMessage = response.ErrorMessage
-            });
-
-            request.Status = "Reached";
-            request.RespondedAt = DateTime.Now;
-
-            await _context.SaveChangesAsync();
-
-            return Ok(new { message = "Response received" });
-        }
     }
 }
