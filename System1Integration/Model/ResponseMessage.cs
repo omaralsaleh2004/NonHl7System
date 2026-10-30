@@ -12,7 +12,7 @@
 
         public string? ResponsePayload { get; set; }
 
-        public string? ErrorMessage { get; set; }
+        public string? Message { get; set; }
 
         public DateTime ReceivedAt { get; set; }
             = DateTime.UtcNow;

@@ -1,4 +1,6 @@
-﻿namespace System1Integration.Model
+﻿using System1Integration.Dto;
+
+namespace System1Integration.Model
 {
     public class RequestMessage
     {
@@ -18,7 +20,8 @@
             = string.Empty;
         // The actual JSON or HL7 request
 
-        public string Status { get; set; } = "Pending";
+        public MessageStatus Status { get; set; } = MessageStatus.Pending;
+
         // Pending, Success, Failed
 
         public DateTime CreatedAt { get; set; }

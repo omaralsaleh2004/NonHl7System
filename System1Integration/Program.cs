@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json.Serialization;
 using System1Integration.Data;
 
 var builder = WebApplication.CreateBuilder(args);

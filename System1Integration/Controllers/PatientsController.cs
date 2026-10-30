@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Http;
+﻿using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR.Protocol;
 using Microsoft.EntityFrameworkCore;
@@ -61,7 +62,7 @@ namespace System1Integration.Controllers
                 PatientIdentifier = sourcePatientId,
                 MessageType = "ADT^A01",
                 Payload = JsonSerializer.Serialize(integrationRequest),
-                Status = "Pending",
+                Status = MessageStatus.Pending,
                 CreatedAt = DateTime.UtcNow
             };
 
@@ -76,7 +77,7 @@ namespace System1Integration.Controllers
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    requestMessage.Status = "Failed";
+                    requestMessage.Status = MessageStatus.Failed;
                     await _context.SaveChangesAsync();
 
                     var details =
@@ -92,22 +93,24 @@ namespace System1Integration.Controllers
                 }
                 var middlewareResult = await response.Content.ReadFromJsonAsync<JsonElement>();
 
-                var middlewareStatus =
-                middlewareResult.GetProperty("status").GetString();
+                Console.WriteLine($"Middleware response: {middlewareResult}");
 
-                if (middlewareStatus != "Completed")
+                var middlewareStatus =
+                middlewareResult.GetProperty("status").GetInt32();
+
+                if (middlewareStatus != (int)MessageStatus.Completed)
                 {
-                    requestMessage.Status = "Failed";
+                    requestMessage.Status = MessageStatus.Failed;
                 }
 
-                requestMessage.Status = "Completed";
+                requestMessage.Status = MessageStatus.Completed;
 
                 var responseMessage = new ResponseMessage
                 {
                     MessageId = messageId,
-                    Success = middlewareStatus == "Completed",
+                    Success = middlewareStatus == (int)MessageStatus.Completed,
                     ResponsePayload = middlewareResult.ToString(),
-                    ErrorMessage = middlewareResult.TryGetProperty("message", out var message) ? message.GetString() : null
+                    Message = middlewareResult.GetProperty("message").ToString()
                 };
 
                 requestMessage.RespondedAt = DateTime.Now;
@@ -127,7 +130,7 @@ namespace System1Integration.Controllers
 
             catch (HttpRequestException)
             {
-                requestMessage.Status = "Failed";
+                requestMessage.Status = MessageStatus.Failed;
                 await _context.SaveChangesAsync();
 
                 return StatusCode(502, new
