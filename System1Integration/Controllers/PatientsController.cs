@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System1Integration.Data;
 using System1Integration.Dto;
 using System1Integration.Model;
+using Microsoft.EntityFrameworkCore;
 
 namespace System1Integration.Controllers
 {
@@ -212,6 +213,66 @@ namespace System1Integration.Controllers
                     sourcePatientId
                 });
             }
+        }
+
+        [HttpPost("from-hl7")]
+        public async Task<IActionResult> ReceivePatientFromHl7(
+     [FromBody] PatientPayloadDto patient)
+        {
+            if (patient == null ||
+                string.IsNullOrWhiteSpace(patient.SourcePatientId))
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Patient ID is required."
+                });
+            }
+
+            var incomingId = patient.SourcePatientId.Trim();
+
+            Console.WriteLine($"Incoming ID: [{incomingId}]");
+
+         
+            // Check whether the patient already exists.
+            var existingPatient = await _context.Patients
+                .AnyAsync(p =>
+                    p.SourcePatientId.Equals(patient.SourcePatientId));
+
+            if (existingPatient)
+            {
+                Console.WriteLine("DUPLICATE: Patient was NOT inserted.");
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Patient already exists."
+                });
+            }
+
+            Console.WriteLine("NEW PATIENT: Starting database insert.");
+
+            var newPatient = new Patient
+            {
+                SourcePatientId = incomingId,
+                FirstName = patient.FirstName,
+                LastName = patient.LastName,
+                DateOfBirth = patient.DateOfBirth,
+                Gender = patient.Gender,
+                Address = patient.Address,
+                PhoneNumber = patient.PhoneNumber
+            };
+
+            _context.Patients.Add(newPatient);
+            await _context.SaveChangesAsync();
+
+            Console.WriteLine("INSERT COMPLETED.");
+
+            return Ok(new
+            {
+                success = true,
+                message = "Patient saved successfully."
+            });
         }
     }
 }
