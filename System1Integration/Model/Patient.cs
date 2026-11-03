@@ -19,5 +19,8 @@
         public string? PhoneNumber { get; set; }
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+        public ICollection<PatientVisit> Visits { get; set; }
+     = new List<PatientVisit>();
     }
 }

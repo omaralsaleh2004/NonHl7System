@@ -22,5 +22,12 @@ namespace System1Integration.Dto
         public string? Address { get; set; }
 
         public string? PhoneNumber { get; set; }
+
+
+        // Visit information
+        public string DoctorExternalId { get; set; } = string.Empty;
+        public PatientClass PatientClass { get; set; }
+        public string? AssignedLocation { get; set; }
+        public string? VisitNumber { get; set; }
     }
 }

@@ -60,7 +60,11 @@ namespace System1Integration.Controllers
                     DateOfBirth = patient.DateOfBirth,
                     Gender = patient.Gender,
                     PhoneNumber = patient.PhoneNumber,
-                    Address = patient.Address
+                    Address = patient.Address,
+                    DoctorExternalId = patient.DoctorExternalId,
+                    PatientClass = patient.PatientClass.ToString(),
+                    AssignedLocation = patient.AssignedLocation,
+                    VisitNumber = patient.VisitNumber
                 }
             };
 
@@ -217,10 +221,14 @@ namespace System1Integration.Controllers
 
         [HttpPost("from-hl7")]
         public async Task<IActionResult> ReceivePatientFromHl7(
-     [FromBody] PatientPayloadDto patient)
+         [FromBody] IntegrationRequestDto requestDto,
+         CancellationToken cancellationToken)
         {
-            if (patient == null ||
-                string.IsNullOrWhiteSpace(patient.SourcePatientId))
+            Console.WriteLine(
+            $"TRANSFORMER EXTRACTED ID: [{requestDto.Patient.SourcePatientId}]");
+
+            if (requestDto.Patient == null ||
+                string.IsNullOrWhiteSpace(requestDto.Patient.SourcePatientId))
             {
                 return BadRequest(new
                 {
@@ -229,19 +237,19 @@ namespace System1Integration.Controllers
                 });
             }
 
-            var incomingId = patient.SourcePatientId.Trim();
+            var incomingId = requestDto.Patient.SourcePatientId.Trim();
 
             Console.WriteLine($"Incoming ID: [{incomingId}]");
 
-         
-            // Check whether the patient already exists.
+            // 1. Check whether patient already exists
             var existingPatient = await _context.Patients
-                .AnyAsync(p =>
-                    p.SourcePatientId.Equals(patient.SourcePatientId));
+                .FirstOrDefaultAsync(
+                    p => p.SourcePatientId == incomingId,
+                    cancellationToken);
 
-            if (existingPatient)
+            if (existingPatient != null)
             {
-                Console.WriteLine("DUPLICATE: Patient was NOT inserted.");
+                Console.WriteLine("DUPLICATE: Patient already exists.");
 
                 return Ok(new
                 {
@@ -252,26 +260,87 @@ namespace System1Integration.Controllers
 
             Console.WriteLine("NEW PATIENT: Starting database insert.");
 
+            // 2. Create patient
             var newPatient = new Patient
             {
                 SourcePatientId = incomingId,
-                FirstName = patient.FirstName,
-                LastName = patient.LastName,
-                DateOfBirth = patient.DateOfBirth,
-                Gender = patient.Gender,
-                Address = patient.Address,
-                PhoneNumber = patient.PhoneNumber
+                FirstName = requestDto.Patient.FirstName,
+                LastName = requestDto.Patient.LastName,
+                DateOfBirth = requestDto.Patient.DateOfBirth,
+                Gender = requestDto.Patient.Gender,
+                Address = requestDto.Patient.Address,
+                PhoneNumber = requestDto.Patient.PhoneNumber
             };
 
-            _context.Patients.Add(newPatient);
-            await _context.SaveChangesAsync();
+            // 3. Find existing doctor
+            Doctor? doctor = null;
 
-            Console.WriteLine("INSERT COMPLETED.");
+            if (!string.IsNullOrWhiteSpace(requestDto.Patient.DoctorExternalId))
+            {
+                doctor = await _context.Doctors
+                    .FirstOrDefaultAsync(
+                        d => d.ExternalDoctorId == requestDto.Patient.DoctorExternalId,
+                        cancellationToken);
+
+                if (doctor == null)
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = $"Doctor {requestDto.Patient.DoctorExternalId} was not found."
+                    });
+                }
+            }
+
+            // 4. Map patient class
+            var patientClass = requestDto.Patient.PatientClass switch
+            {
+                "InPatient" => PatientClass.InPatient,
+                "OutPatient" => PatientClass.OutPatient,
+                "Emergency" => PatientClass.Emergency,
+                "Preadmit" => PatientClass.Preadmit,
+                _ => throw new ArgumentException(
+                    $"Unsupported patient class: {requestDto.Patient.PatientClass}")
+            };
+
+            // 5. Create patient visit
+            var visit = new PatientVisit
+            {
+                Patient = newPatient,
+                Doctor = doctor,
+                PatientClass = patientClass,
+                AssignedLocation = requestDto.Patient.AssignedLocation,
+                VisitNumber = requestDto.Patient.VisitNumber,
+                VisitDate = DateTime.UtcNow,
+                Status = VisitStatus.Admitted
+            };
+
+            // 6. Save patient and visit together
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(cancellationToken);
+
+            try
+            {
+                _context.Patients.Add(newPatient);
+                _context.PatientVisits.Add(visit);
+
+                await _context.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                throw;
+            }
+
+            Console.WriteLine("PATIENT AND VISIT INSERT COMPLETED.");
 
             return Ok(new
             {
                 success = true,
-                message = "Patient saved successfully."
+                message = "Patient and visit saved successfully.",
+                sourcePatientId = incomingId,
+                visitNumber = requestDto.Patient.VisitNumber
             });
         }
     }

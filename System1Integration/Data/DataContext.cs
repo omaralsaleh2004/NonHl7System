@@ -15,13 +15,33 @@ namespace System1Integration.Data
         public DbSet<ResponseMessage> ResponseMessages { get; set; }
         public DbSet<Patient> Patients { get; set; }
 
+        public DbSet<PatientVisit> PatientVisits { get; set; }
+        public DbSet<PateintContact> PateintContacts { get; set; }
+
+        public DbSet<Doctor> Doctors { get; set; }
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
 
+
+
             modelBuilder.Entity<RequestMessage>()
                 .Property(r => r.Status)
                 .HasConversion<string>();
+
+            modelBuilder.Entity<PatientVisit>()
+             .Property(v => v.PatientClass)
+             .HasConversion<string>();
+
+            modelBuilder.Entity<PatientVisit>()
+                .Property(v => v.Status)
+                .HasConversion<string>();
+
+            modelBuilder.Entity<PateintContact>()
+                .Property(c => c.Relationship)
+                .HasConversion<string>();
+
         }
     }
 }
