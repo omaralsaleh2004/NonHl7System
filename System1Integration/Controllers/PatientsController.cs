@@ -536,5 +536,152 @@ namespace System1Integration.Controllers
                 visitNumber = requestDto.Patient.VisitNumber
             });
         }
+
+        [HttpPost("register/from-hl7")]
+        public async Task<IActionResult> RegisterPatientFromHl7(
+    [FromBody] IntegrationRequestDto requestDto,
+    CancellationToken cancellationToken)
+        {
+            if (requestDto.Patient == null ||
+                string.IsNullOrWhiteSpace(requestDto.Patient.SourcePatientId))
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Patient ID is required."
+                });
+            }
+
+            var incomingId = requestDto.Patient.SourcePatientId.Trim();
+
+            Console.WriteLine($"ADT^A04 Incoming ID: [{incomingId}]");
+
+            // 1. Find existing patient
+            var patient = await _context.Patients
+                .FirstOrDefaultAsync(
+                    p => p.SourcePatientId == incomingId,
+                    cancellationToken);
+
+            // 2. Create patient only if it doesn't exist
+            if (patient == null)
+            {
+                patient = new Patient
+                {
+                    SourcePatientId = incomingId,
+                    FirstName = requestDto.Patient.FirstName,
+                    LastName = requestDto.Patient.LastName,
+                    DateOfBirth = requestDto.Patient.DateOfBirth,
+                    Gender = requestDto.Patient.Gender,
+                    Address = requestDto.Patient.Address,
+                    PhoneNumber = requestDto.Patient.PhoneNumber
+                };
+
+                _context.Patients.Add(patient);
+
+                Console.WriteLine("NEW PATIENT: Patient will be created.");
+            }
+            else
+            {
+                Console.WriteLine("EXISTING PATIENT: Reusing existing patient.");
+            }
+
+            // 3. Find existing doctor
+            Doctor? doctor = null;
+
+            if (!string.IsNullOrWhiteSpace(requestDto.Patient.DoctorExternalId))
+            {
+                doctor = await _context.Doctors
+                    .FirstOrDefaultAsync(
+                        d => d.ExternalDoctorId ==
+                             requestDto.Patient.DoctorExternalId,
+                        cancellationToken);
+
+                if (doctor == null)
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = $"Doctor {requestDto.Patient.DoctorExternalId} was not found."
+                    });
+                }
+            }
+
+            // 4. Map patient class
+            var patientClass = requestDto.Patient.PatientClass switch
+            {
+                "OutPatient" => PatientClass.OutPatient,
+                "Emergency" => PatientClass.Emergency,
+
+                _ => throw new ArgumentException(
+                    $"Unsupported patient class for ADT^A04: {requestDto.Patient.PatientClass}")
+            };
+
+            // 5. Validate visit number
+            if (string.IsNullOrWhiteSpace(requestDto.Patient.VisitNumber))
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Visit number is required."
+                });
+            }
+
+            var visitNumber = requestDto.Patient.VisitNumber.Trim();
+
+            var existingVisit = await _context.PatientVisits
+                .AnyAsync(
+                    v => v.VisitNumber == visitNumber,
+                    cancellationToken);
+
+            if (existingVisit)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = $"Visit {visitNumber} already exists."
+                });
+            }
+
+            // 6. Create patient visit
+            var visit = new PatientVisit
+            {
+                Patient = patient,
+                Doctor = doctor,
+                PatientClass = patientClass,
+                AssignedLocation = requestDto.Patient.AssignedLocation,
+                VisitNumber = visitNumber,
+                VisitDate = DateTime.UtcNow,
+                Status = VisitStatus.Registered
+            };
+
+            // 7. Save patient and visit together
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(cancellationToken);
+
+            try
+            {
+                _context.PatientVisits.Add(visit);
+
+                await _context.SaveChangesAsync(cancellationToken);
+
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                throw;
+            }
+
+            Console.WriteLine("ADT^A04 PATIENT REGISTRATION COMPLETED.");
+
+            return Ok(new
+            {
+                success = true,
+                message = "Patient registration completed successfully.",
+                sourcePatientId = incomingId,
+                visitNumber = visitNumber,
+                patientClass = requestDto.Patient.PatientClass
+            });
+        }
     }
 }
