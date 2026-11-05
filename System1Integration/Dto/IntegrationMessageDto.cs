@@ -6,5 +6,5 @@ public class IntegrationMessageDto
 {
     public string MessageType { get; set; } = string.Empty;
 
-    public JsonElement Payload { get; set; }
+    public IntegrationRequestDto Payload { get; set; } = new();
 }

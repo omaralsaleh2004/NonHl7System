@@ -3,8 +3,8 @@
     public class ResponseMessageDto
     {
         public string MessageId { get; set; } = string.Empty;
-        public bool Success { get; set; }
-        public string? ResponsePayload { get; set; }
-        public string? ErrorMessage { get; set; }
+        public string MessageType { get; set; } = string.Empty;
+        public MessageStatus Status { get; set; }
+        public string? Message { get; set; }
     }
 }

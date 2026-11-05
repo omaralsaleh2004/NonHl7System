@@ -26,32 +26,176 @@ namespace System1Integration.Controllers
             _httpClient = httpClient;
         }
 
-        [HttpPost]
+
+        [HttpPost("admit")]
         [Consumes("application/json")]
         [Produces("application/json")]
-        public async Task<IActionResult> CreatePatient(
+        public async Task<IActionResult> AdmitPatient(
+      [FromBody] CreatePatientDto patient,
+      CancellationToken cancellationToken)
+        {
+            var messageId = Guid.NewGuid().ToString();
+            var sourcePatientId = Guid.NewGuid().ToString();
+
+            var integrationUrl =
+                _configuration["IntegrationMiddleware:Url"]!;
+
+            // 1. Create integration request.
+            var integrationRequest = new IntegrationRequestDto
+            {
+                MessageId = messageId,
+                MessageType = "ADT^A01",
+                Patient = new PatientPayloadDto
+                {
+                    SourcePatientId = sourcePatientId,
+                    FirstName = patient.FirstName,
+                    LastName = patient.LastName,
+                    DateOfBirth = patient.DateOfBirth,
+                    Gender = patient.Gender,
+                    PhoneNumber = patient.PhoneNumber,
+                    Address = patient.Address,
+                    DoctorExternalId = patient.DoctorExternalId,
+                    PatientClass = patient.PatientClass.ToString(),
+                    AssignedLocation = patient.AssignedLocation,
+                    VisitNumber = patient.VisitNumber
+                }
+            };
+
+            // 2. Create generic integration envelope.
+            var integrationMessage = new IntegrationMessageDto
+            {
+                MessageType = "ADT^A01",
+                Payload = integrationRequest
+            };
+
+            try
+            {
+                // 3. Send JSON to Middleware.
+                var endpoint =
+                    $"{integrationUrl.TrimEnd('/')}/api/Integration/json";
+
+                var response = await _httpClient.PostAsJsonAsync(
+                    endpoint,
+                    integrationMessage,
+                    cancellationToken);
+                var responseBody = await response.Content.ReadAsStringAsync();
+                Console.WriteLine("Response for system1: " + responseBody);
+                var middlewareResult =
+                  await response.Content.ReadFromJsonAsync<ResponseMessageDto>(
+                      cancellationToken: cancellationToken);
+
+                if (middlewareResult == null)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A01",
+                        Status = MessageStatus.Failed,
+                        Message = "Middleware returned an empty response."
+                    });
+                }
+
+                // 4. Check HTTP response.
+                if (!response.IsSuccessStatusCode)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        Status = MessageStatus.Failed,
+                        Message = middlewareResult.Message,
+                        MessageType = integrationMessage.MessageType
+                    });
+                }
+
+                // 5. Read Middleware response.
+
+                // 6. Validate response MessageId.
+                if (middlewareResult.MessageId != messageId)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = integrationMessage.MessageType,
+                        Status = MessageStatus.Failed,
+                        Message = "Middleware returned an invalid message ID."
+                    });
+                }
+
+                // 7. Check processing status.
+                if (middlewareResult.Status != MessageStatus.Completed)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = integrationMessage.MessageType,
+                        Status = MessageStatus.Failed,
+                        Message = middlewareResult.Message ?? "Patient registration failed."
+                    });
+                }
+
+                // 8. Return success.
+                return Ok(new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = integrationMessage.MessageType,
+                    Status = MessageStatus.Completed,
+                    Message = "Patient registered successfully."
+                });
+            }
+            catch (HttpRequestException)
+            {
+                return StatusCode(502, new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^01",
+                    Status = MessageStatus.Failed,
+                    Message = "Could not connect to integration middleware."
+                });
+            }
+            catch (JsonException)
+            {
+                return StatusCode(502, new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^01",
+                    Status = MessageStatus.Failed,
+                    Message = "Middleware returned an invalid JSON response."
+                });
+            }
+        }
+
+
+        [HttpPost("register")]
+        [Consumes("application/json")]
+        [Produces("application/json")]
+        public async Task<IActionResult> RegisterPatient(
             [FromBody] CreatePatientDto patient,
             CancellationToken cancellationToken)
         {
-            var integrationUrl =
-                _configuration["IntegrationMiddleware:Url"];
-
-            if (string.IsNullOrWhiteSpace(integrationUrl))
+            // 1. Validate patient class.
+            if (patient.PatientClass != PatientClass.OutPatient &&
+                patient.PatientClass != PatientClass.Emergency)
             {
-                return StatusCode(500, new
+                return BadRequest(new ResponseMessageDto
                 {
-                    message = "Integration middleware URL is not configured."
+                    MessageId = "",
+                    MessageType = "ADT^A04",
+                    Status = MessageStatus.Failed,
+                    Message = "A04 supports only OutPatient or Emergency."
                 });
             }
 
-            // 1. Generate IDs.
-            var sourcePatientId = Guid.NewGuid().ToString();
             var messageId = Guid.NewGuid().ToString();
+            var sourcePatientId = Guid.NewGuid().ToString();
+
+            var integrationUrl =
+                _configuration["IntegrationMiddleware:Url"]!;
 
             // 2. Create integration request.
             var integrationRequest = new IntegrationRequestDto
             {
                 MessageId = messageId,
+                MessageType = "ADT^A04",
                 Patient = new PatientPayloadDto
                 {
                     SourcePatientId = sourcePatientId,
@@ -71,27 +215,13 @@ namespace System1Integration.Controllers
             // 3. Create generic integration envelope.
             var integrationMessage = new IntegrationMessageDto
             {
-                MessageType = "ADT^A01",
-                Payload = JsonSerializer.SerializeToElement(integrationRequest)
+                MessageType = "ADT^A04",
+                Payload = integrationRequest
             };
-
-            // 4. Save request log.
-            var requestMessage = new RequestMessage
-            {
-                MessageId = messageId,
-                PatientIdentifier = sourcePatientId,
-                MessageType = "ADT^A01",
-                Payload = JsonSerializer.Serialize(integrationMessage),
-                Status = MessageStatus.Pending,
-                CreatedAt = DateTime.UtcNow
-            };
-
-            _context.RequestMessages.Add(requestMessage);
-            await _context.SaveChangesAsync(cancellationToken);
 
             try
             {
-                // 5. Send to generic middleware endpoint.
+                // 4. Send JSON to Middleware.
                 var endpoint =
                     $"{integrationUrl.TrimEnd('/')}/api/Integration/json";
 
@@ -100,317 +230,96 @@ namespace System1Integration.Controllers
                     integrationMessage,
                     cancellationToken);
 
-                var responseBody =
-                    await response.Content.ReadAsStringAsync(cancellationToken);
-
-                Console.WriteLine("Middleware HTTP Status: " + response.StatusCode);
-                Console.WriteLine("Middleware Response Body:");
-                Console.WriteLine(responseBody);
-
-                if (!response.IsSuccessStatusCode)
-                {
-                    requestMessage.Status = MessageStatus.Failed;
-
-                    _context.ResponseMessages.Add(new ResponseMessage
-                    {
-                        MessageId = messageId,
-                        Success = false,
-                        ResponsePayload = responseBody,
-                        Message = "Middleware rejected the request.",
-                        ReceivedAt = DateTime.UtcNow
-                    });
-
-                    requestMessage.RespondedAt = DateTime.UtcNow;
-
-                    await _context.SaveChangesAsync(cancellationToken);
-
-                    return StatusCode(502, new
-                    {
-                        message = "Integration middleware rejected the request.",
-                        messageId,
-                        sourcePatientId,
-                        details = responseBody
-                    });
-                }
-
-                // 6. Read middleware JSON response.
-                using var document = JsonDocument.Parse(responseBody);
-
-                // Clone prevents ObjectDisposedException.
-                var middlewareResult = document.RootElement.Clone();
-
-                var success =
-                    middlewareResult.TryGetProperty("status", out var statusElement)
-                    && statusElement.TryGetInt32(out var status)
-                    && status == (int)MessageStatus.Completed;
-                
-                var middlewareMessage =
-                    middlewareResult.TryGetProperty("message", out var messageElement)
-                        ? messageElement.GetString()
-                        : null;
-
-                // 7. Update request status.
-                requestMessage.Status = success
-                    ? MessageStatus.Completed
-                    : MessageStatus.Failed;
-
-                requestMessage.RespondedAt = DateTime.UtcNow;
-
-                // 8. Save response log.
-                var responseMessage = new ResponseMessage
-                {
-                    MessageId = messageId,
-                    Success = success,
-                    ResponsePayload = responseBody,
-                    Message = middlewareMessage,
-                    ReceivedAt = DateTime.UtcNow
-                };
-
-                _context.ResponseMessages.Add(responseMessage);
-
-                await _context.SaveChangesAsync(cancellationToken);
-
-                // 9. Return result.
-                if (!success)
-                {
-                    return StatusCode(502, new
-                    {
-                        message = "Patient registration failed.",
-                        messageId,
-                        sourcePatientId,
-                        status = requestMessage.Status.ToString(),
-                        middlewareResponse = middlewareResult
-                    });
-                }
-
-                return Ok(new
-                {
-                    message = "Patient registered successfully.",
-                    messageId,
-                    sourcePatientId,
-                    status = requestMessage.Status.ToString(),
-                    middlewareResponse = middlewareResult
-                });
-            }
-            catch (HttpRequestException)
-            {
-                requestMessage.Status = MessageStatus.Failed;
-                await _context.SaveChangesAsync(cancellationToken);
-
-                return StatusCode(502, new
-                {
-                    message = "Could not connect to integration middleware.",
-                    messageId,
-                    sourcePatientId,
-                    status = requestMessage.Status.ToString()
-                });
-            }
-            catch (JsonException)
-            {
-                requestMessage.Status = MessageStatus.Failed;
-                await _context.SaveChangesAsync(cancellationToken);
-
-                return StatusCode(502, new
-                {
-                    message = "Middleware returned an invalid JSON response.",
-                    messageId,
-                    sourcePatientId
-                });
-            }
-        }
-
-        [HttpPost("register")]
-        [Consumes("application/json")]
-        [Produces("application/json")]
-        public async Task<IActionResult> RegisterPatient(
-    [FromBody] CreatePatientDto patient,
-    CancellationToken cancellationToken)
-        {
-            if (patient.PatientClass != PatientClass.OutPatient &&
-                patient.PatientClass != PatientClass.Emergency)
-            {
-                return BadRequest(new
-                {
-                    message = "A04 supports only OutPatient or Emergency."
-                });
-            }
-
-            // Generate IDs.
-            var sourcePatientId = Guid.NewGuid().ToString();
-            var messageId = Guid.NewGuid().ToString();
-
-            // Create integration request.
-            var integrationRequest = new IntegrationRequestDto
-            {
-                MessageId = messageId,
-                Patient = new PatientPayloadDto
-                {
-                    SourcePatientId = sourcePatientId,
-                    FirstName = patient.FirstName,
-                    LastName = patient.LastName,
-                    DateOfBirth = patient.DateOfBirth,
-                    Gender = patient.Gender,
-                    PhoneNumber = patient.PhoneNumber,
-                    Address = patient.Address,
-                    DoctorExternalId = patient.DoctorExternalId,
-                    PatientClass = patient.PatientClass.ToString(),
-                    AssignedLocation = patient.AssignedLocation,
-                    VisitNumber = patient.VisitNumber
-                }
-            };
-
-            // Create integration envelope.
-            var integrationMessage = new IntegrationMessageDto
-            {
-                MessageType = "ADT^A04",
-                Payload = JsonSerializer.SerializeToElement(integrationRequest)
-            };
-
-            // Save request log.
-            var requestMessage = new RequestMessage
-            {
-                MessageId = messageId,
-                PatientIdentifier = sourcePatientId,
-                MessageType = "ADT^A04",
-                Payload = JsonSerializer.Serialize(integrationMessage),
-                Status = MessageStatus.Pending,
-                CreatedAt = DateTime.UtcNow
-            };
-
-            _context.RequestMessages.Add(requestMessage);
-            await _context.SaveChangesAsync(cancellationToken);
-
-            try
-            {
-                // Send to middleware.
-                var integrationUrl =
-                    _configuration["IntegrationMiddleware:Url"];
-
-                if (string.IsNullOrWhiteSpace(integrationUrl))
-                {
-                    requestMessage.Status = MessageStatus.Failed;
-                    await _context.SaveChangesAsync(cancellationToken);
-
-                    return StatusCode(500, new
-                    {
-                        message = "Integration middleware URL is not configured."
-                    });
-                }
-
-                var endpoint =
-                    $"{integrationUrl.TrimEnd('/')}/api/Integration/json";
-
-                var response = await _httpClient.PostAsJsonAsync(
-                    endpoint,
-                    integrationMessage,
+                // 5. Read Middleware response once.
+                var responseBody = await response.Content.ReadAsStringAsync(
                     cancellationToken);
 
-                var responseBody =
-                    await response.Content.ReadAsStringAsync(cancellationToken);
+                Console.WriteLine("Response for System1: " + responseBody);
 
-                if (!response.IsSuccessStatusCode)
+                var middlewareResult =
+                    JsonSerializer.Deserialize<ResponseMessageDto>(
+                        responseBody,
+                        new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+                if (middlewareResult == null)
                 {
-                    requestMessage.Status = MessageStatus.Failed;
-
-                    _context.ResponseMessages.Add(new ResponseMessage
+                    return StatusCode(502, new ResponseMessageDto
                     {
                         MessageId = messageId,
-                        Success = false,
-                        ResponsePayload = responseBody,
-                        Message = "Middleware rejected the request.",
-                        ReceivedAt = DateTime.UtcNow
-                    });
-
-                    requestMessage.RespondedAt = DateTime.UtcNow;
-
-                    await _context.SaveChangesAsync(cancellationToken);
-
-                    return StatusCode(502, new
-                    {
-                        message = "Integration middleware rejected the request.",
-                        messageId,
-                        sourcePatientId,
-                        details = responseBody
+                        MessageType = "ADT^A04",
+                        Status = MessageStatus.Failed,
+                        Message = "Middleware returned an empty response."
                     });
                 }
 
-                using var document = JsonDocument.Parse(responseBody);
+                // 6. Check HTTP response.
+                if (!response.IsSuccessStatusCode)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A04",
+                        Status = MessageStatus.Failed,
+                        Message = middlewareResult.Message
+                    });
+                }
 
-                var middlewareResult = document.RootElement.Clone();
+                // 7. Validate response MessageId.
+                if (middlewareResult.MessageId != messageId)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A04",
+                        Status = MessageStatus.Failed,
+                        Message = "Middleware returned an invalid message ID."
+                    });
+                }
 
-                var success =
-                    middlewareResult.TryGetProperty("status", out var statusElement)
-                    && statusElement.TryGetInt32(out var status)
-                    && status == (int)MessageStatus.Completed;
+                // 8. Check processing status.
+                if (middlewareResult.Status != MessageStatus.Completed)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A04",
+                        Status = MessageStatus.Failed,
+                        Message = middlewareResult.Message ??
+                            "Patient registration failed."
+                    });
+                }
 
-                var middlewareMessage =
-                    middlewareResult.TryGetProperty("message", out var messageElement)
-                        ? messageElement.GetString()
-                        : null;
-
-                requestMessage.Status = success
-                    ? MessageStatus.Completed
-                    : MessageStatus.Failed;
-
-                requestMessage.RespondedAt = DateTime.UtcNow;
-
-                _context.ResponseMessages.Add(new ResponseMessage
+                // 9. Return success response.
+                return Ok(new ResponseMessageDto
                 {
                     MessageId = messageId,
-                    Success = success,
-                    ResponsePayload = responseBody,
-                    Message = middlewareMessage,
-                    ReceivedAt = DateTime.UtcNow
-                });
-
-                await _context.SaveChangesAsync(cancellationToken);
-
-                if (!success)
-                {
-                    return StatusCode(502, new
-                    {
-                        message = "Patient registration failed.",
-                        messageId,
-                        sourcePatientId,
-                        status = requestMessage.Status.ToString(),
-                        middlewareResponse = middlewareResult
-                    });
-                }
-
-                return Ok(new
-                {
-                    message = "Patient registered successfully.",
-                    messageId,
-                    sourcePatientId,
-                    status = requestMessage.Status.ToString(),
-                    middlewareResponse = middlewareResult
+                    MessageType = "ADT^A04",
+                    Status = MessageStatus.Completed,
+                    Message = "Patient registered successfully."
                 });
             }
             catch (HttpRequestException)
             {
-                requestMessage.Status = MessageStatus.Failed;
-                await _context.SaveChangesAsync(cancellationToken);
-
-                return StatusCode(502, new
+                return StatusCode(502, new ResponseMessageDto
                 {
-                    message = "Could not connect to integration middleware.",
-                    messageId,
-                    sourcePatientId
+                    MessageId = messageId,
+                    MessageType = "ADT^A04",
+                    Status = MessageStatus.Failed,
+                    Message = "Could not connect to integration middleware."
                 });
             }
             catch (JsonException)
             {
-                requestMessage.Status = MessageStatus.Failed;
-                await _context.SaveChangesAsync(cancellationToken);
-
-                return StatusCode(502, new
+                return StatusCode(502, new ResponseMessageDto
                 {
-                    message = "Middleware returned an invalid JSON response.",
-                    messageId,
-                    sourcePatientId
+                    MessageId = messageId,
+                    MessageType = "ADT^A04",
+                    Status = MessageStatus.Failed,
+                    Message = "Middleware returned an invalid JSON response."
                 });
             }
         }
+
 
         [HttpPost("from-hl7")]
         public async Task<IActionResult> ReceivePatientFromHl7(
@@ -583,6 +492,11 @@ namespace System1Integration.Controllers
             else
             {
                 Console.WriteLine("EXISTING PATIENT: Reusing existing patient.");
+                return Ok(new
+                {
+                    success = true,
+                    message = "Patient already exists."
+                });
             }
 
             // 3. Find existing doctor
