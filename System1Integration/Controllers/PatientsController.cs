@@ -318,16 +318,25 @@ namespace System1Integration.Controllers
         }
 
 
+
         [HttpPost("from-hl7")]
         public async Task<IActionResult> ReceivePatientFromHl7(
-         [FromBody] IntegrationRequestDto requestDto,
-         CancellationToken cancellationToken)
+            [FromBody] AdmitPatientMessageDto requestDto,
+            CancellationToken cancellationToken)
         {
-            Console.WriteLine(
-            $"TRANSFORMER EXTRACTED ID: [{requestDto.Patient.SourcePatientId}]");
+            // 1. Validate request
+            if (requestDto?.Payload?.Admission == null)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Admission data is required."
+                });
+            }
 
-            if (requestDto.Patient == null ||
-                string.IsNullOrWhiteSpace(requestDto.Patient.SourcePatientId))
+            var admission = requestDto.Payload.Admission;
+
+            if (string.IsNullOrWhiteSpace(admission.SourcePatientId))
             {
                 return BadRequest(new
                 {
@@ -336,49 +345,80 @@ namespace System1Integration.Controllers
                 });
             }
 
-            var incomingId = requestDto.Patient.SourcePatientId.Trim();
+            if (string.IsNullOrWhiteSpace(admission.VisitNumber))
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Visit number is required."
+                });
+            }
 
-            Console.WriteLine($"Incoming ID: [{incomingId}]");
+            var incomingId = admission.SourcePatientId.Trim();
+            var visitNumber = admission.VisitNumber.Trim();
 
-            // 1. Check whether patient already exists
+            Console.WriteLine($"Incoming Patient ID: [{incomingId}]");
+            Console.WriteLine($"Incoming Visit Number: [{visitNumber}]");
+
+            // 2. Find existing patient
             var existingPatient = await _context.Patients
                 .FirstOrDefaultAsync(
                     p => p.SourcePatientId == incomingId,
                     cancellationToken);
 
-            if (existingPatient != null)
+            if (existingPatient == null)
             {
-                Console.WriteLine("DUPLICATE: Patient already exists.");
-
-                return Ok(new
+                return NotFound(new
                 {
-                    success = true,
-                    message = "Patient already exists."
+                    success = false,
+                    message = "Patient does not exist. Register the patient first."
                 });
             }
 
-            Console.WriteLine("NEW PATIENT: Starting database insert.");
+            // 3. Find existing visit
+            var existingVisit = await _context.PatientVisits
+                .Include(v => v.Patient)
+                .FirstOrDefaultAsync(
+                    v => v.VisitNumber == visitNumber,
+                    cancellationToken);
 
-            // 2. Create patient
-            var newPatient = new Patient
+            if (existingVisit == null)
             {
-                SourcePatientId = incomingId,
-                FirstName = requestDto.Patient.FirstName,
-                LastName = requestDto.Patient.LastName,
-                DateOfBirth = requestDto.Patient.DateOfBirth,
-                Gender = requestDto.Patient.Gender,
-                Address = requestDto.Patient.Address,
-                PhoneNumber = requestDto.Patient.PhoneNumber
-            };
+                return NotFound(new
+                {
+                    success = false,
+                    message = "Visit does not exist. Register the visit first."
+                });
+            }
 
-            // 3. Find existing doctor
+            // 4. Verify that this visit belongs to the incoming patient
+            if (existingVisit.Patient.SourcePatientId != incomingId)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "This visit does not belong to the specified patient."
+                });
+            }
+
+            // 5. Only Registered visits can be admitted
+            if (existingVisit.Status != VisitStatus.Registered)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = $"Cannot admit this visit. Current status: {existingVisit.Status}."
+                });
+            }
+
+            // 6. Find existing doctor
             Doctor? doctor = null;
 
-            if (!string.IsNullOrWhiteSpace(requestDto.Patient.DoctorExternalId))
+            if (!string.IsNullOrWhiteSpace(admission.DoctorExternalId))
             {
                 doctor = await _context.Doctors
                     .FirstOrDefaultAsync(
-                        d => d.ExternalDoctorId == requestDto.Patient.DoctorExternalId,
+                        d => d.ExternalDoctorId == admission.DoctorExternalId,
                         cancellationToken);
 
                 if (doctor == null)
@@ -386,62 +426,40 @@ namespace System1Integration.Controllers
                     return BadRequest(new
                     {
                         success = false,
-                        message = $"Doctor {requestDto.Patient.DoctorExternalId} was not found."
+                        message = $"Doctor {admission.DoctorExternalId} was not found."
                     });
                 }
             }
 
-            // 4. Map patient class
-            var patientClass = requestDto.Patient.PatientClass switch
-            {
-                "InPatient" => PatientClass.InPatient,
-                "OutPatient" => PatientClass.OutPatient,
-                "Emergency" => PatientClass.Emergency,
-                "Preadmit" => PatientClass.Preadmit,
-                _ => throw new ArgumentException(
-                    $"Unsupported patient class: {requestDto.Patient.PatientClass}")
-            };
+            // 7. Update visit information
+            existingVisit.Doctor = doctor;
 
-            // 5. Create patient visit
-            var visit = new PatientVisit
-            {
-                Patient = newPatient,
-                Doctor = doctor,
-                PatientClass = patientClass,
-                AssignedLocation = requestDto.Patient.AssignedLocation,
-                VisitNumber = requestDto.Patient.VisitNumber,
-                VisitDate = DateTime.UtcNow,
-                Status = VisitStatus.Admitted
-            };
+            existingVisit.PatientClass = admission.PatientClass;
 
-            // 6. Save patient and visit together
-            await using var transaction =
-                await _context.Database.BeginTransactionAsync(cancellationToken);
+            existingVisit.AssignedLocation = admission.DepartmentCode;
 
-            try
-            {
-                _context.Patients.Add(newPatient);
-                _context.PatientVisits.Add(visit);
+            existingVisit.VisitDate = admission.AdmissionDate;
 
-                await _context.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-            }
-            catch
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                throw;
-            }
+            existingVisit.Status = VisitStatus.Admitted;
 
-            Console.WriteLine("PATIENT AND VISIT INSERT COMPLETED.");
+            // 8. Save changes
+            await _context.SaveChangesAsync(cancellationToken);
+
+            Console.WriteLine("PATIENT VISIT UPDATED SUCCESSFULLY.");
+            Console.WriteLine($"Visit Number: [{visitNumber}]");
+            Console.WriteLine($"New Status: [{existingVisit.Status}]");
 
             return Ok(new
             {
                 success = true,
-                message = "Patient and visit saved successfully.",
+                message = "Patient visit admitted successfully.",
                 sourcePatientId = incomingId,
-                visitNumber = requestDto.Patient.VisitNumber
+                visitNumber = visitNumber,
+                previousStatus = VisitStatus.Registered.ToString(),
+                currentStatus = existingVisit.Status.ToString()
             });
         }
+
 
         [HttpPost("register/from-hl7")]
         public async Task<IActionResult> RegisterPatientFromHl7(
