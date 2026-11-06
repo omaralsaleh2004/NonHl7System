@@ -31,38 +31,35 @@ namespace System1Integration.Controllers
         [Consumes("application/json")]
         [Produces("application/json")]
         public async Task<IActionResult> AdmitPatient(
-      [FromBody] CreatePatientDto patient,
+      [FromBody] AdmissionDto admissionDto,
       CancellationToken cancellationToken)
         {
             var messageId = Guid.NewGuid().ToString();
-            var sourcePatientId = Guid.NewGuid().ToString();
 
             var integrationUrl =
                 _configuration["IntegrationMiddleware:Url"]!;
 
             // 1. Create integration request.
-            var integrationRequest = new IntegrationRequestDto
+            var integrationRequest = new AdmitPatientPayloadDto
             {
                 MessageId = messageId,
-                MessageType = "ADT^A01",
-                Patient = new PatientPayloadDto
+                Admission = new AdmissionDto
                 {
-                    SourcePatientId = sourcePatientId,
-                    FirstName = patient.FirstName,
-                    LastName = patient.LastName,
-                    DateOfBirth = patient.DateOfBirth,
-                    Gender = patient.Gender,
-                    PhoneNumber = patient.PhoneNumber,
-                    Address = patient.Address,
-                    DoctorExternalId = patient.DoctorExternalId,
-                    PatientClass = patient.PatientClass.ToString(),
-                    AssignedLocation = patient.AssignedLocation,
-                    VisitNumber = patient.VisitNumber
+                    SourcePatientId = admissionDto.SourcePatientId,
+                    AdmissionDate = admissionDto.AdmissionDate,
+                    PatientClass = admissionDto.PatientClass,
+                    DepartmentCode = admissionDto.DepartmentCode,
+                    RoomNumber = admissionDto.RoomNumber,
+                    BedNumber = admissionDto.BedNumber,
+                    DoctorExternalId = admissionDto.DoctorExternalId,
+                    AdmissionReason = admissionDto.AdmissionReason,
+                    VisitNumber = admissionDto.VisitNumber
+
                 }
             };
 
             // 2. Create generic integration envelope.
-            var integrationMessage = new IntegrationMessageDto
+            var integrationMessage = new AdmitPatientMessageDto
             {
                 MessageType = "ADT^A01",
                 Payload = integrationRequest
@@ -139,7 +136,7 @@ namespace System1Integration.Controllers
                     MessageId = messageId,
                     MessageType = integrationMessage.MessageType,
                     Status = MessageStatus.Completed,
-                    Message = "Patient registered successfully."
+                    Message = "Patient Admited successfully."
                 });
             }
             catch (HttpRequestException)
