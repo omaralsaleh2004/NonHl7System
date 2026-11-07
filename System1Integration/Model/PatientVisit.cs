@@ -25,5 +25,8 @@ namespace System1Integration.Model
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
+        public ICollection<PatientTransfer> Transfers { get; set; }
+       = new List<PatientTransfer>();
+
     }
 }

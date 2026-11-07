@@ -123,6 +123,35 @@ namespace System1Integration.Migrations
                     b.ToTable("Patients");
                 });
 
+            modelBuilder.Entity("System1Integration.Model.PatientTransfer", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("NewLocation")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("PatientVisitId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("PreviousLocation")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("TransferDate")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PatientVisitId");
+
+                    b.ToTable("PatientTransfers");
+                });
+
             modelBuilder.Entity("System1Integration.Model.PatientVisit", b =>
                 {
                     b.Property<int>("PatientVisitId")
@@ -245,6 +274,17 @@ namespace System1Integration.Migrations
                     b.Navigation("Patient");
                 });
 
+            modelBuilder.Entity("System1Integration.Model.PatientTransfer", b =>
+                {
+                    b.HasOne("System1Integration.Model.PatientVisit", "PatientVisit")
+                        .WithMany("Transfers")
+                        .HasForeignKey("PatientVisitId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("PatientVisit");
+                });
+
             modelBuilder.Entity("System1Integration.Model.PatientVisit", b =>
                 {
                     b.HasOne("System1Integration.Model.Doctor", "Doctor")
@@ -265,6 +305,11 @@ namespace System1Integration.Migrations
             modelBuilder.Entity("System1Integration.Model.Patient", b =>
                 {
                     b.Navigation("Visits");
+                });
+
+            modelBuilder.Entity("System1Integration.Model.PatientVisit", b =>
+                {
+                    b.Navigation("Transfers");
                 });
 #pragma warning restore 612, 618
         }

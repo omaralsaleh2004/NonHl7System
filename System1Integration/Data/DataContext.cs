@@ -20,6 +20,8 @@ namespace System1Integration.Data
 
         public DbSet<Doctor> Doctors { get; set; }
 
+        public DbSet<PatientTransfer> PatientTransfers { get; set; }
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
@@ -41,6 +43,12 @@ namespace System1Integration.Data
             modelBuilder.Entity<PateintContact>()
                 .Property(c => c.Relationship)
                 .HasConversion<string>();
+
+            modelBuilder.Entity<PatientTransfer>()
+             .HasOne(t => t.PatientVisit)
+            .WithMany(v =>v.Transfers)
+            .HasForeignKey(t => t.PatientVisitId)
+            .OnDelete(DeleteBehavior.Restrict);
 
         }
     }

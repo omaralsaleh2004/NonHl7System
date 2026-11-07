@@ -318,11 +318,148 @@ namespace System1Integration.Controllers
         }
 
 
+        [HttpPost("transfer")]
+        [Consumes("application/json")]
+        [Produces("application/json")]
+        public async Task<IActionResult> TransferPatient(
+            [FromBody] TransferPatientPayloadDto transferDto,
+            CancellationToken cancellationToken)
+        {
+            // 1. Generate a new MessageId.
+            var messageId = Guid.NewGuid().ToString();
+
+            var integrationUrl =
+                _configuration["IntegrationMiddleware:Url"]!;
+
+            // 2. Create integration request.
+            // Replace the MessageId received from the request body.
+            var integrationRequest = new TransferPatientPayloadDto
+            {
+                MessageId = messageId,
+                SourcePatientId = transferDto.SourcePatientId,
+                VisitNumber = transferDto.VisitNumber,
+                TransferDate = transferDto.TransferDate,
+                NewLocation = new TransferLocationDto
+                {
+                    DepartmentCode = transferDto.NewLocation.DepartmentCode,
+                    RoomNumber = transferDto.NewLocation.RoomNumber,
+                    BedNumber = transferDto.NewLocation.BedNumber
+                }
+            };
+
+            // 3. Create generic integration envelope.
+            var integrationMessage = new TransferPatientMessageDto
+            {
+                MessageType = "ADT^A02",
+                Payload = integrationRequest
+            };
+
+            try
+            {
+                // 4. Send JSON to Middleware.
+                var endpoint =
+                    $"{integrationUrl.TrimEnd('/')}/api/Integration/json";
+
+                var response = await _httpClient.PostAsJsonAsync(
+                    endpoint,
+                    integrationMessage,
+                    cancellationToken);
+
+                var responseBody = await response.Content.ReadAsStringAsync(
+                    cancellationToken);
+
+                Console.WriteLine("Response for System1: " + responseBody);
+
+                var middlewareResult =
+                    JsonSerializer.Deserialize<ResponseMessageDto>(
+                        responseBody,
+                        new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+                // 5. Check whether Middleware returned a response.
+                if (middlewareResult == null)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A02",
+                        Status = MessageStatus.Failed,
+                        Message = "Middleware returned an empty response."
+                    });
+                }
+
+                // 6. Check HTTP response.
+                if (!response.IsSuccessStatusCode)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A02",
+                        Status = MessageStatus.Failed,
+                        Message = middlewareResult.Message
+                    });
+                }
+
+                // 7. Validate response MessageId.
+                if (middlewareResult.MessageId != messageId)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A02",
+                        Status = MessageStatus.Failed,
+                        Message = "Middleware returned an invalid message ID."
+                    });
+                }
+
+                // 8. Check processing status.
+                if (middlewareResult.Status != MessageStatus.Completed)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A02",
+                        Status = MessageStatus.Failed,
+                        Message = middlewareResult.Message
+                            ?? "Patient transfer failed."
+                    });
+                }
+
+                // 9. Return success.
+                return Ok(new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A02",
+                    Status = MessageStatus.Completed,
+                    Message = "Patient transferred successfully."
+                });
+            }
+            catch (HttpRequestException)
+            {
+                return StatusCode(502, new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A02",
+                    Status = MessageStatus.Failed,
+                    Message = "Could not connect to integration middleware."
+                });
+            }
+            catch (JsonException)
+            {
+                return StatusCode(502, new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A02",
+                    Status = MessageStatus.Failed,
+                    Message = "Middleware returned an invalid JSON response."
+                });
+            }
+        }
+
 
         [HttpPost("from-hl7")]
         public async Task<IActionResult> ReceivePatientFromHl7(
-            [FromBody] AdmitPatientMessageDto requestDto,
-            CancellationToken cancellationToken)
+                [FromBody] AdmitPatientMessageDto requestDto,
+                CancellationToken cancellationToken)
         {
             // 1. Validate request
             if (requestDto?.Payload?.Admission == null)
@@ -610,6 +747,177 @@ namespace System1Integration.Controllers
                 sourcePatientId = incomingId,
                 visitNumber = visitNumber,
                 patientClass = requestDto.Patient.PatientClass
+            });
+        }
+
+        [HttpPost("transfer/from-hl7")]
+        public async Task<IActionResult> TransferPatientFromHl7(
+    [FromBody] TransferPatientMessageDto requestDto,
+    CancellationToken cancellationToken)
+        {
+            // 1. Validate payload
+            if (requestDto.Payload == null ||
+                string.IsNullOrWhiteSpace(requestDto.Payload.SourcePatientId))
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Patient ID is required."
+                });
+            }
+
+            var incomingId = requestDto.Payload.SourcePatientId.Trim();
+
+            Console.WriteLine($"ADT^A02 Incoming ID: [{incomingId}]");
+
+            // 2. Find existing patient
+            var patient = await _context.Patients
+                .FirstOrDefaultAsync(
+                    p => p.SourcePatientId == incomingId,
+                    cancellationToken);
+
+            if (patient == null)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = $"Patient {incomingId} was not found."
+                });
+            }
+
+            // 3. Validate visit number
+            if (string.IsNullOrWhiteSpace(requestDto.Payload.VisitNumber))
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Visit number is required."
+                });
+            }
+
+            var visitNumber = requestDto.Payload.VisitNumber.Trim();
+
+            // 4. Find existing patient visit
+            var visit = await _context.PatientVisits
+                .FirstOrDefaultAsync(
+                    v => v.VisitNumber == visitNumber,
+                    cancellationToken);
+
+            if (visit == null)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = $"Visit {visitNumber} was not found."
+                });
+            }
+
+            // 5. Verify visit belongs to this patient
+            if (visit.PatientId != patient.PatientId)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "This visit does not belong to the specified patient."
+                });
+            }
+
+            // 6. Check visit status
+            if (visit.Status != VisitStatus.Admitted)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Only admitted patients can be transferred."
+                });
+            }
+
+            // 7. Validate new location
+            var location = requestDto.Payload.NewLocation;
+
+            if (location == null ||
+                string.IsNullOrWhiteSpace(location.DepartmentCode) ||
+                string.IsNullOrWhiteSpace(location.RoomNumber) ||
+                string.IsNullOrWhiteSpace(location.BedNumber))
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Complete new location information is required."
+                });
+            }
+
+            var newLocation = string.Join("^",
+                location.DepartmentCode.Trim(),
+                location.RoomNumber.Trim(),
+                location.BedNumber.Trim());
+
+            var previousLocation = visit.AssignedLocation;
+
+            // 8. Check if location is the same
+            if (string.Equals(
+                previousLocation,
+                newLocation,
+                StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Patient is already assigned to this location."
+                });
+            }
+
+            // 9. Validate transfer date
+            if (requestDto.Payload.TransferDate == default)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Transfer date is required."
+                });
+            }
+
+            // 10. Update location and save transfer history
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(cancellationToken);
+
+            try
+            {
+                var transfer = new PatientTransfer
+                {
+                    PatientVisit = visit,
+                    PreviousLocation = previousLocation,
+                    NewLocation = newLocation,
+                    TransferDate = requestDto.Payload.TransferDate
+                };
+
+                visit.AssignedLocation = newLocation;
+
+                _context.PatientTransfers.Add(transfer);
+
+                await _context.SaveChangesAsync(cancellationToken);
+
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                throw;
+            }
+
+            Console.WriteLine(
+                $"ADT^A02 TRANSFER COMPLETED: {previousLocation} -> {newLocation}");
+
+            return Ok(new
+            {
+                success = true,
+                message = "Patient transfer completed successfully.",
+                sourcePatientId = incomingId,
+                visitNumber = visitNumber,
+                previousLocation = previousLocation,
+                newLocation = newLocation,
+                transferDate = requestDto.Payload.TransferDate,
+                status = visit.Status.ToString()
             });
         }
     }
