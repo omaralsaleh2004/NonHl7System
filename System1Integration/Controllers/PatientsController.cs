@@ -455,6 +455,137 @@ namespace System1Integration.Controllers
             }
         }
 
+        [HttpPost("discharge")]
+        [Consumes("application/json")]
+        [Produces("application/json")]
+        public async Task<IActionResult> DischargePatient(
+    [FromBody] DischargePatientPayloadDto dischargeDto,
+    CancellationToken cancellationToken)
+        {
+            // 1. Generate a new MessageId.
+            var messageId = Guid.NewGuid().ToString();
+
+            var integrationUrl =
+                _configuration["IntegrationMiddleware:Url"]!;
+
+            // 2. Create integration request.
+            // Replace the MessageId received from the request body.
+            var integrationRequest = new DischargePatientPayloadDto
+            {
+                MessageId = messageId,
+                SourcePatientId = dischargeDto.SourcePatientId,
+                VisitNumber = dischargeDto.VisitNumber,
+                DischargeDate = dischargeDto.DischargeDate
+            };
+
+            // 3. Create generic integration envelope.
+            var integrationMessage = new DischargePatientMessageDto
+            {
+                MessageType = "ADT^A03",
+                Payload = integrationRequest
+            };
+
+            try
+            {
+                // 4. Send JSON to Middleware.
+                var endpoint =
+                    $"{integrationUrl.TrimEnd('/')}/api/Integration/json";
+
+                var response = await _httpClient.PostAsJsonAsync(
+                    endpoint,
+                    integrationMessage,
+                    cancellationToken);
+
+                var responseBody = await response.Content.ReadAsStringAsync(
+                    cancellationToken);
+
+                Console.WriteLine("Response for System1: " + responseBody);
+
+                var middlewareResult =
+                    JsonSerializer.Deserialize<ResponseMessageDto>(
+                        responseBody,
+                        new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+                // 5. Check whether Middleware returned a response.
+                if (middlewareResult == null)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A03",
+                        Status = MessageStatus.Failed,
+                        Message = "Middleware returned an empty response."
+                    });
+                }
+
+                // 6. Check HTTP response.
+                if (!response.IsSuccessStatusCode)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A03",
+                        Status = MessageStatus.Failed,
+                        Message = middlewareResult.Message
+                    });
+                }
+
+                // 7. Validate response MessageId.
+                if (middlewareResult.MessageId != messageId)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A03",
+                        Status = MessageStatus.Failed,
+                        Message = "Middleware returned an invalid message ID."
+                    });
+                }
+
+                // 8. Check processing status.
+                if (middlewareResult.Status != MessageStatus.Completed)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A03",
+                        Status = MessageStatus.Failed,
+                        Message = middlewareResult.Message
+                            ?? "Patient discharge failed."
+                    });
+                }
+
+                // 9. Return success.
+                return Ok(new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A03",
+                    Status = MessageStatus.Completed,
+                    Message = "Patient discharged successfully."
+                });
+            }
+            catch (HttpRequestException)
+            {
+                return StatusCode(502, new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A03",
+                    Status = MessageStatus.Failed,
+                    Message = "Could not connect to integration middleware."
+                });
+            }
+            catch (JsonException)
+            {
+                return StatusCode(502, new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A03",
+                    Status = MessageStatus.Failed,
+                    Message = "Middleware returned an invalid JSON response."
+                });
+            }
+        }
+
 
         [HttpPost("from-hl7")]
         public async Task<IActionResult> ReceivePatientFromHl7(
@@ -920,5 +1051,146 @@ namespace System1Integration.Controllers
                 status = visit.Status.ToString()
             });
         }
+
+
+        [HttpPost("discharge/from-hl7")]
+        public async Task<IActionResult> DischargePatientFromHl7(
+            [FromBody] DischargePatientMessageDto requestDto,
+            CancellationToken cancellationToken)
+        {
+            // 1. Validate payload
+            if (requestDto.Payload == null ||
+                string.IsNullOrWhiteSpace(requestDto.Payload.SourcePatientId))
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Patient ID is required."
+                });
+            }
+
+            var incomingId = requestDto.Payload.SourcePatientId.Trim();
+
+            Console.WriteLine($"ADT^A03 Incoming ID: [{incomingId}]");
+
+            // 2. Find existing patient
+            var patient = await _context.Patients
+                .FirstOrDefaultAsync(
+                    p => p.SourcePatientId == incomingId,
+                    cancellationToken);
+
+            if (patient == null)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = $"Patient {incomingId} was not found."
+                });
+            }
+
+            // 3. Validate visit number
+            if (string.IsNullOrWhiteSpace(requestDto.Payload.VisitNumber))
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Visit number is required."
+                });
+            }
+
+            var visitNumber = requestDto.Payload.VisitNumber.Trim();
+
+            // 4. Find existing patient visit
+            var visit = await _context.PatientVisits
+                .FirstOrDefaultAsync(
+                    v => v.VisitNumber == visitNumber,
+                    cancellationToken);
+
+            if (visit == null)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = $"Visit {visitNumber} was not found."
+                });
+            }
+
+            // 5. Verify visit belongs to this patient
+            if (visit.PatientId != patient.PatientId)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "This visit does not belong to the specified patient."
+                });
+            }
+
+            // 6. Check visit status
+            if (visit.Status != VisitStatus.Admitted)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Only admitted visits can be discharged."
+                });
+            }
+
+            // 7. Check patient class
+            if (visit.PatientClass != PatientClass.InPatient)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Only inpatient visits can be discharged using ADT^A03."
+                });
+            }
+
+            // 8. Validate discharge date
+            if (requestDto.Payload.DischargeDate == default)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Discharge date is required."
+                });
+            }
+
+            // 9. Update visit and save
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(cancellationToken);
+
+            try
+            {
+                visit.Status = VisitStatus.Discharged;
+
+                // If your PatientVisit model has a DischargeDate property:
+                // visit.DischargeDate = requestDto.Payload.DischargeDate;
+
+                await _context.SaveChangesAsync(cancellationToken);
+
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                throw;
+            }
+
+            Console.WriteLine(
+                $"ADT^A03 DISCHARGE COMPLETED: {visitNumber}");
+
+            return Ok(new
+            {
+                success = true,
+                message = "Patient discharge completed successfully.",
+                sourcePatientId = incomingId,
+                visitNumber = visitNumber,
+                dischargeDate = requestDto.Payload.DischargeDate,
+                patientClass = visit.PatientClass.ToString(),
+                status = visit.Status.ToString()
+            });
+        }
+
+
     }
 }
