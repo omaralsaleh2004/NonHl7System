@@ -455,6 +455,140 @@ namespace System1Integration.Controllers
             }
         }
 
+        [HttpPost("update")]
+        [Consumes("application/json")]
+        [Produces("application/json")]
+        public async Task<IActionResult> UpdatePatient(
+    [FromBody] UpdatePatientPayloadDto updateDto,
+    CancellationToken cancellationToken)
+        {
+            // 1. Generate a new MessageId
+            var messageId = Guid.NewGuid().ToString();
+
+            var integrationUrl =
+                _configuration["IntegrationMiddleware:Url"]!;
+
+            // 2. Create integration request
+            var integrationRequest = new UpdatePatientPayloadDto
+            {
+                MessageId = messageId,
+                SourcePatientId = updateDto.SourcePatientId,
+                FirstName = updateDto.FirstName,
+                LastName = updateDto.LastName,
+                DateOfBirth = updateDto.DateOfBirth,
+                Gender = updateDto.Gender,
+                PhoneNumber = updateDto.PhoneNumber,
+                Address = updateDto.Address
+            };
+
+            // 3. Create generic integration envelope
+            var integrationMessage = new UpdatePatientMessageDto
+            {
+                MessageType = "ADT^A08",
+                Payload = integrationRequest
+            };
+
+            try
+            {
+                // 4. Send JSON to Middleware
+                var endpoint =
+                    $"{integrationUrl.TrimEnd('/')}/api/Integration/json";
+
+                var response = await _httpClient.PostAsJsonAsync(
+                    endpoint,
+                    integrationMessage,
+                    cancellationToken);
+
+                var responseBody = await response.Content.ReadAsStringAsync(
+                    cancellationToken);
+
+                Console.WriteLine("Response for System1: " + responseBody);
+
+                var middlewareResult =
+                    JsonSerializer.Deserialize<ResponseMessageDto>(
+                        responseBody,
+                        new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+                // 5. Check whether Middleware returned a response
+                if (middlewareResult == null)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A08",
+                        Status = MessageStatus.Failed,
+                        Message = "Middleware returned an empty response."
+                    });
+                }
+
+                // 6. Check HTTP response
+                if (!response.IsSuccessStatusCode)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A08",
+                        Status = MessageStatus.Failed,
+                        Message = middlewareResult.Message
+                    });
+                }
+
+                // 7. Validate response MessageId
+                if (middlewareResult.MessageId != messageId)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A08",
+                        Status = MessageStatus.Failed,
+                        Message = "Middleware returned an invalid message ID."
+                    });
+                }
+
+                // 8. Check processing status
+                if (middlewareResult.Status != MessageStatus.Completed)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A08",
+                        Status = MessageStatus.Failed,
+                        Message = middlewareResult.Message
+                            ?? "Patient update failed."
+                    });
+                }
+
+                // 9. Return success
+                return Ok(new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A08",
+                    Status = MessageStatus.Completed,
+                    Message = "Patient information updated successfully."
+                });
+            }
+            catch (HttpRequestException)
+            {
+                return StatusCode(502, new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A08",
+                    Status = MessageStatus.Failed,
+                    Message = "Could not connect to integration middleware."
+                });
+            }
+            catch (JsonException)
+            {
+                return StatusCode(502, new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A08",
+                    Status = MessageStatus.Failed,
+                    Message = "Middleware returned an invalid JSON response."
+                });
+            }
+        }
+
         [HttpPost("discharge")]
         [Consumes("application/json")]
         [Produces("application/json")]
@@ -728,6 +862,117 @@ namespace System1Integration.Controllers
             });
         }
 
+        [HttpPost("update/from-hl7")]
+        public async Task<IActionResult> UpdatePatientFromHl7(
+            [FromBody] UpdatePatientMessageDto request,
+            CancellationToken cancellationToken)
+        {
+            Console.WriteLine("Received ADT^A08 from Middleware.");
+
+            if (request?.Payload == null)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Patient update payload is required."
+                });
+            }
+
+            var payload = request.Payload;
+
+            // 1. Validate patient ID.
+            if (string.IsNullOrWhiteSpace(payload.SourcePatientId))
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Patient ID is required."
+                });
+            }
+
+            // 2. Find existing patient.
+            var patient = await _context.Patients
+                .FirstOrDefaultAsync(
+                    p => p.SourcePatientId == payload.SourcePatientId,
+                    cancellationToken);
+
+            if (patient == null)
+            {
+                return NotFound(new
+                {
+                    success = false,
+                    message = $"Patient with ID {payload.SourcePatientId} was not found."
+                });
+            }
+
+            // 3. Check that at least one field was provided.
+            bool hasUpdates =
+                !string.IsNullOrWhiteSpace(payload.FirstName) ||
+                !string.IsNullOrWhiteSpace(payload.LastName) ||
+                payload.DateOfBirth != default ||
+                !string.IsNullOrWhiteSpace(payload.Gender) ||
+                !string.IsNullOrWhiteSpace(payload.PhoneNumber) ||
+                !string.IsNullOrWhiteSpace(payload.Address);
+
+            if (!hasUpdates)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "At least one patient demographic field must be provided."
+                });
+            }
+
+            // 4. Update only supplied fields.
+            if (!string.IsNullOrWhiteSpace(payload.FirstName))
+                patient.FirstName = payload.FirstName;
+
+            if (!string.IsNullOrWhiteSpace(payload.LastName))
+                patient.LastName = payload.LastName;
+
+            if (payload.DateOfBirth != default)
+                patient.DateOfBirth = DateOnly.FromDateTime(payload.DateOfBirth);
+
+            if (!string.IsNullOrWhiteSpace(payload.Gender))
+            {
+                if (payload.Gender is not ("Male" or "Female" or "Unknown"))
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "Invalid gender value."
+                    });
+                }
+
+                patient.Gender = payload.Gender;
+            }
+
+            if (!string.IsNullOrWhiteSpace(payload.PhoneNumber))
+                patient.PhoneNumber = payload.PhoneNumber;
+
+            if (!string.IsNullOrWhiteSpace(payload.Address))
+                patient.Address = payload.Address;
+
+            // 5. Save changes.
+            await _context.SaveChangesAsync(cancellationToken);
+
+            return Ok(new
+            {
+                success = true,
+                message = "Patient information updated successfully.",
+                messageId = payload.MessageId,
+                sourcePatientId = payload.SourcePatientId,
+                patient = new
+                {
+                    patient.FirstName,
+                    patient.LastName,
+                    patient.DateOfBirth,
+                    patient.Gender,
+                    patient.PhoneNumber,
+                    patient.Address
+                }
+            });
+        }
 
         [HttpPost("register/from-hl7")]
         public async Task<IActionResult> RegisterPatientFromHl7(
