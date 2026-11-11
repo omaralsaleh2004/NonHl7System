@@ -854,6 +854,140 @@ namespace System1Integration.Controllers
         }
 
 
+
+        [HttpPost("change-class-to-outpatient")]
+        [Consumes("application/json")]
+        [Produces("application/json")]
+        public async Task<IActionResult> ChangePatientClassToOutpatient(
+            [FromBody] ChangePatientClassPayloadDto changeDto,
+            CancellationToken cancellationToken)
+        {
+            // 1. Generate a new MessageId.
+            var messageId = Guid.NewGuid().ToString();
+
+            var integrationUrl =
+                _configuration["IntegrationMiddleware:Url"]!;
+
+            // 2. Create integration request.
+            var integrationRequest = new ChangePatientClassPayloadDto
+            {
+                MessageId = messageId,
+                SourcePatientId = changeDto.SourcePatientId,
+                VisitNumber = changeDto.VisitNumber,
+                ChangeDate = changeDto.ChangeDate,
+                NewLocation = changeDto.NewLocation
+            };
+
+            // 3. Create generic integration envelope.
+            var integrationMessage = new ChangePatientClassMessageDto
+            {
+                MessageType = "ADT^A07",
+                Payload = integrationRequest
+            };
+
+            try
+            {
+                // 4. Send JSON to Middleware.
+                var endpoint =
+                    $"{integrationUrl.TrimEnd('/')}/api/Integration/json";
+
+                var response = await _httpClient.PostAsJsonAsync(
+                    endpoint,
+                    integrationMessage,
+                    cancellationToken);
+
+                var responseBody = await response.Content.ReadAsStringAsync(
+                    cancellationToken);
+
+                Console.WriteLine("Response for System1: " + responseBody);
+
+                var middlewareResult =
+                    JsonSerializer.Deserialize<ResponseMessageDto>(
+                        responseBody,
+                        new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+                // 5. Check whether Middleware returned a response.
+                if (middlewareResult == null)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A07",
+                        Status = MessageStatus.Failed,
+                        Message = "Middleware returned an empty response."
+                    });
+                }
+
+                // 6. Check HTTP response.
+                if (!response.IsSuccessStatusCode)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A07",
+                        Status = MessageStatus.Failed,
+                        Message = middlewareResult.Message
+                    });
+                }
+
+                // 7. Validate response MessageId.
+                if (middlewareResult.MessageId != messageId)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A07",
+                        Status = MessageStatus.Failed,
+                        Message = "Middleware returned an invalid message ID."
+                    });
+                }
+
+                // 8. Check processing status.
+                if (middlewareResult.Status != MessageStatus.Completed)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A07",
+                        Status = MessageStatus.Failed,
+                        Message = middlewareResult.Message
+                            ?? "Patient class change failed."
+                    });
+                }
+
+                // 9. Return success.
+                return Ok(new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A07",
+                    Status = MessageStatus.Completed,
+                    Message = "Patient class changed successfully."
+                });
+            }
+            catch (HttpRequestException)
+            {
+                return StatusCode(502, new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A07",
+                    Status = MessageStatus.Failed,
+                    Message = "Could not connect to integration middleware."
+                });
+            }
+            catch (JsonException)
+            {
+                return StatusCode(502, new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A07",
+                    Status = MessageStatus.Failed,
+                    Message = "Middleware returned an invalid JSON response."
+                });
+            }
+        }
+
+
+
         [HttpPost("from-hl7")]
         public async Task<IActionResult> ReceivePatientFromHl7(
                 [FromBody] AdmitPatientMessageDto requestDto,
@@ -1109,6 +1243,123 @@ namespace System1Integration.Controllers
                 assignedLocation = visit.AssignedLocation
             });
         }
+
+
+        [HttpPost("change-class-to-outpatient/from-hl7")]
+        [Consumes("application/json")]
+        [Produces("application/json")]
+        public async Task<IActionResult> ChangePatientClassToOutpatientFromHl7(
+            [FromBody] ChangePatientClassMessageDto request,
+            CancellationToken cancellationToken)
+        {
+            if (request == null || request.Payload == null)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Invalid request payload."
+                });
+            }
+
+            var payload = request.Payload;
+
+            if (string.IsNullOrWhiteSpace(payload.MessageId))
+                return BadRequest(new { success = false, message = "Message ID is required." });
+
+            if (string.IsNullOrWhiteSpace(payload.SourcePatientId))
+                return BadRequest(new { success = false, message = "Patient ID is required." });
+
+            if (string.IsNullOrWhiteSpace(payload.VisitNumber))
+                return BadRequest(new { success = false, message = "Visit number is required." });
+
+            var patient = await _context.Patients.FirstOrDefaultAsync(
+                p => p.SourcePatientId == payload.SourcePatientId,
+                cancellationToken);
+
+            if (patient == null)
+            {
+                return NotFound(new
+                {
+                    success = false,
+                    message = $"Patient with ID {payload.SourcePatientId} was not found."
+                });
+            }
+
+            var visit = await _context.PatientVisits.FirstOrDefaultAsync(
+                v => v.VisitNumber == payload.VisitNumber,
+                cancellationToken);
+
+            if (visit == null)
+            {
+                return NotFound(new
+                {
+                    success = false,
+                    message = $"Visit {payload.VisitNumber} was not found."
+                });
+            }
+
+            if (visit.PatientId != patient.PatientId)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "This visit does not belong to the specified patient."
+                });
+            }
+
+            if (visit.Status != VisitStatus.Admitted)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Only admitted visits can be changed to outpatient."
+                });
+            }
+
+            if (visit.PatientClass != PatientClass.InPatient)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Only inpatient visits can be changed to outpatient."
+                });
+            }
+
+            if (payload.NewLocation == null ||
+                string.IsNullOrWhiteSpace(payload.NewLocation.DepartmentCode) ||
+                string.IsNullOrWhiteSpace(payload.NewLocation.RoomNumber) ||
+                string.IsNullOrWhiteSpace(payload.NewLocation.BedNumber))
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "A complete outpatient location is required."
+                });
+            }
+
+            visit.PatientClass = PatientClass.OutPatient;
+            visit.Status = VisitStatus.Registered;
+
+            visit.AssignedLocation = string.Join("^",
+                payload.NewLocation.DepartmentCode,
+                payload.NewLocation.RoomNumber,
+                payload.NewLocation.BedNumber);
+
+            await _context.SaveChangesAsync(cancellationToken);
+
+            return Ok(new
+            {
+                success = true,
+                message = "Patient class successfully changed to outpatient.",
+                messageId = payload.MessageId,
+                sourcePatientId = payload.SourcePatientId,
+                visitNumber = payload.VisitNumber,
+                patientClass = visit.PatientClass.ToString(),
+                status = visit.Status.ToString(),
+                assignedLocation = visit.AssignedLocation
+            });
+        }
+
 
         [HttpPost("update/from-hl7")]
         public async Task<IActionResult> UpdatePatientFromHl7(
