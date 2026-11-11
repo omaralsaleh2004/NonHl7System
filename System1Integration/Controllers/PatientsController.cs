@@ -853,6 +853,135 @@ namespace System1Integration.Controllers
             }
         }
 
+        [HttpPost("cancel-admission")]
+        [Consumes("application/json")]
+        [Produces("application/json")]
+        public async Task<IActionResult> CancelAdmission(
+    [FromBody] CancelVisitPayloadDto cancelDto,
+    CancellationToken cancellationToken)
+        {
+            // 1. Generate a new MessageId.
+            var messageId = Guid.NewGuid().ToString();
+
+            var integrationUrl =
+                _configuration["IntegrationMiddleware:Url"]!;
+
+            // 2. Create integration request.
+            var integrationRequest = new CancelVisitPayloadDto
+            {
+                MessageId = messageId,
+                SourcePatientId = cancelDto.SourcePatientId,
+                VisitNumber = cancelDto.VisitNumber,
+                CancelDate = cancelDto.CancelDate
+            };
+
+            // 3. Create generic integration envelope.
+            var integrationMessage = new CancelVisitMessageDto
+            {
+                MessageType = "ADT^A11",
+                Payload = integrationRequest
+            };
+
+            try
+            {
+                // 4. Send JSON to Middleware.
+                var endpoint =
+                    $"{integrationUrl.TrimEnd('/')}/api/Integration/json";
+
+                var response = await _httpClient.PostAsJsonAsync(
+                    endpoint,
+                    integrationMessage,
+                    cancellationToken);
+
+                var responseBody = await response.Content.ReadAsStringAsync(
+                    cancellationToken);
+
+                Console.WriteLine("Response for System1: " + responseBody);
+
+                var middlewareResult =
+                    JsonSerializer.Deserialize<ResponseMessageDto>(
+                        responseBody,
+                        new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+                // 5. Check whether Middleware returned a response.
+                if (middlewareResult == null)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A11",
+                        Status = MessageStatus.Failed,
+                        Message = "Middleware returned an empty response."
+                    });
+                }
+
+                // 6. Check HTTP response.
+                if (!response.IsSuccessStatusCode)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A11",
+                        Status = MessageStatus.Failed,
+                        Message = middlewareResult.Message
+                    });
+                }
+
+                // 7. Validate response MessageId.
+                if (middlewareResult.MessageId != messageId)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A11",
+                        Status = MessageStatus.Failed,
+                        Message = "Middleware returned an invalid message ID."
+                    });
+                }
+
+                // 8. Check processing status.
+                if (middlewareResult.Status != MessageStatus.Completed)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A11",
+                        Status = MessageStatus.Failed,
+                        Message = middlewareResult.Message
+                            ?? "Admission cancellation failed."
+                    });
+                }
+
+                // 9. Return success.
+                return Ok(new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A11",
+                    Status = MessageStatus.Completed,
+                    Message = "Admission cancelled successfully."
+                });
+            }
+            catch (HttpRequestException)
+            {
+                return StatusCode(502, new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A11",
+                    Status = MessageStatus.Failed,
+                    Message = "Could not connect to integration middleware."
+                });
+            }
+            catch (JsonException)
+            {
+                return StatusCode(502, new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A11",
+                    Status = MessageStatus.Failed,
+                    Message = "Middleware returned an invalid JSON response."
+                });
+            }
+        }
 
 
         [HttpPost("change-class-to-outpatient")]
@@ -1285,9 +1414,11 @@ namespace System1Integration.Controllers
                 });
             }
 
-            var visit = await _context.PatientVisits.FirstOrDefaultAsync(
-                v => v.VisitNumber == payload.VisitNumber,
-                cancellationToken);
+            var visit = await _context.PatientVisits
+             .FirstOrDefaultAsync(
+               v => v.PatientId == patient.PatientId &&
+                  v.VisitNumber == request.Payload.VisitNumber,
+                     cancellationToken);
 
             if (visit == null)
             {
@@ -1470,6 +1601,109 @@ namespace System1Integration.Controllers
                     patient.PhoneNumber,
                     patient.Address
                 }
+            });
+        }
+
+        [HttpPost("cancel-admission/from-hl7")]
+        [Consumes("application/json")]
+        [Produces("application/json")]
+        public async Task<IActionResult> CancelAdmissionFromHl7(
+            [FromBody] CancelVisitMessageDto request,
+            CancellationToken cancellationToken)
+        {
+            // 1. Validate request.
+            if (request == null || request.Payload == null)
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Invalid cancellation request."
+                });
+
+            var payload = request.Payload;
+
+            if (request.MessageType != "ADT^A11")
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Invalid message type."
+                });
+
+            if (string.IsNullOrWhiteSpace(payload.MessageId))
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Message ID is required."
+                });
+
+            if (string.IsNullOrWhiteSpace(payload.SourcePatientId))
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Patient ID is required."
+                });
+
+            if (string.IsNullOrWhiteSpace(payload.VisitNumber))
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Visit number is required."
+                });
+
+            // 2. Find patient.
+            var patient = await _context.Patients
+                .FirstOrDefaultAsync(
+                    p => p.SourcePatientId == payload.SourcePatientId,
+                    cancellationToken);
+
+            if (patient == null)
+                return NotFound(new
+                {
+                    success = false,
+                    message = "Patient was not found."
+                });
+
+            // 3. Find existing visit.
+            var visit = await _context.PatientVisits
+                .FirstOrDefaultAsync(
+                    v => v.PatientId == patient.PatientId &&
+                         v.VisitNumber == payload.VisitNumber,
+                    cancellationToken);
+
+            if (visit == null)
+                return NotFound(new
+                {
+                    success = false,
+                    message = "Visit was not found."
+                });
+
+            // 4. Verify current visit state.
+            if (visit.PatientClass != PatientClass.InPatient ||
+                visit.Status != VisitStatus.Admitted)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Only admitted visits can have their admission cancelled."
+                });
+            }
+
+            // 5. Reverse admission.
+            visit.PatientClass = PatientClass.OutPatient;
+            visit.Status = VisitStatus.Registered;
+
+            // 6. Save changes.
+            await _context.SaveChangesAsync(cancellationToken);
+
+            // 7. Return result to Middleware.
+            return Ok(new
+            {
+                success = true,
+                message = "Admission cancelled successfully.",
+                messageId = payload.MessageId,
+                sourcePatientId = payload.SourcePatientId,
+                visitNumber = payload.VisitNumber,
+                patientClass = visit.PatientClass,
+                status = visit.Status
             });
         }
 
