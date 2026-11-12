@@ -589,6 +589,139 @@ namespace System1Integration.Controllers
             }
         }
 
+
+
+        [HttpPost("cancel-discharge")]
+        [Consumes("application/json")]
+        [Produces("application/json")]
+        public async Task<IActionResult> CancelDischarge(
+            [FromBody] CancelVisitPayloadDto cancelDto,
+            CancellationToken cancellationToken)
+        {
+            // 1. Generate a new MessageId
+            var messageId = Guid.NewGuid().ToString();
+
+            var integrationUrl =
+                _configuration["IntegrationMiddleware:Url"]!;
+
+            // 2. Create integration request
+            var integrationRequest = new CancelVisitPayloadDto
+            {
+                MessageId = messageId,
+                SourcePatientId = cancelDto.SourcePatientId,
+                VisitNumber = cancelDto.VisitNumber,
+                CancelDate = cancelDto.CancelDate
+            };
+
+            // 3. Create generic integration envelope
+            var integrationMessage = new CancelVisitMessageDto
+            {
+                MessageType = "ADT^A13",
+                Payload = integrationRequest
+            };
+
+            try
+            {
+                // 4. Send JSON to Middleware
+                var endpoint =
+                    $"{integrationUrl.TrimEnd('/')}/api/Integration/json";
+
+                var response = await _httpClient.PostAsJsonAsync(
+                    endpoint,
+                    integrationMessage,
+                    cancellationToken);
+
+                var responseBody = await response.Content.ReadAsStringAsync(
+                    cancellationToken);
+
+                Console.WriteLine("Response for System1: " + responseBody);
+
+                var middlewareResult =
+                    JsonSerializer.Deserialize<ResponseMessageDto>(
+                        responseBody,
+                        new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+                // 5. Check whether Middleware returned a response
+                if (middlewareResult == null)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A13",
+                        Status = MessageStatus.Failed,
+                        Message = "Middleware returned an empty response."
+                    });
+                }
+
+                // 6. Check HTTP response
+                if (!response.IsSuccessStatusCode)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A13",
+                        Status = MessageStatus.Failed,
+                        Message = middlewareResult.Message
+                    });
+                }
+
+                // 7. Validate response MessageId
+                if (middlewareResult.MessageId != messageId)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A13",
+                        Status = MessageStatus.Failed,
+                        Message = "Middleware returned an invalid message ID."
+                    });
+                }
+
+                // 8. Check processing status
+                if (middlewareResult.Status != MessageStatus.Completed)
+                {
+                    return StatusCode(502, new ResponseMessageDto
+                    {
+                        MessageId = messageId,
+                        MessageType = "ADT^A13",
+                        Status = MessageStatus.Failed,
+                        Message = middlewareResult.Message
+                            ?? "Discharge cancellation failed."
+                    });
+                }
+
+                // 9. Return success
+                return Ok(new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A13",
+                    Status = MessageStatus.Completed,
+                    Message = "Patient discharge cancelled successfully."
+                });
+            }
+            catch (HttpRequestException)
+            {
+                return StatusCode(502, new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A13",
+                    Status = MessageStatus.Failed,
+                    Message = "Could not connect to integration middleware."
+                });
+            }
+            catch (JsonException)
+            {
+                return StatusCode(502, new ResponseMessageDto
+                {
+                    MessageId = messageId,
+                    MessageType = "ADT^A13",
+                    Status = MessageStatus.Failed,
+                    Message = "Middleware returned an invalid JSON response."
+                });
+            }
+        }
+
+
         [HttpPost("discharge")]
         [Consumes("application/json")]
         [Produces("application/json")]
@@ -1610,6 +1743,95 @@ namespace System1Integration.Controllers
             });
         }
 
+
+        [HttpPost("cancel-discharge/from-hl7")]
+        [Consumes("application/json")]
+        [Produces("application/json")]
+        public async Task<IActionResult> CancelDischargeFromHl7(
+    [FromBody] CancelVisitMessageDto request,
+    CancellationToken cancellationToken)
+        {
+            if (request == null || request.Payload == null)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Invalid request payload."
+                });
+            }
+
+            var payload = request.Payload;
+
+            if (string.IsNullOrWhiteSpace(payload.MessageId))
+                return BadRequest(new { success = false, message = "Message ID is required." });
+
+            if (string.IsNullOrWhiteSpace(payload.SourcePatientId))
+                return BadRequest(new { success = false, message = "Patient ID is required." });
+
+            if (string.IsNullOrWhiteSpace(payload.VisitNumber))
+                return BadRequest(new { success = false, message = "Visit number is required." });
+
+            var patient = await _context.Patients.FirstOrDefaultAsync(
+                p => p.SourcePatientId == payload.SourcePatientId,
+                cancellationToken);
+
+            if (patient == null)
+            {
+                return NotFound(new
+                {
+                    success = false,
+                    message = $"Patient with ID {payload.SourcePatientId} was not found."
+                });
+            }
+
+            var visit = await _context.PatientVisits.FirstOrDefaultAsync(
+              v => v.PatientId == patient.PatientId &&
+                v.VisitNumber == payload.VisitNumber,
+                  cancellationToken);
+
+            if (visit == null)
+            {
+                return NotFound(new
+                {
+                    success = false,
+                    message = $"Visit {payload.VisitNumber} was not found for this patient."
+                });
+            }
+
+            if (visit.PatientClass != PatientClass.InPatient)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Only inpatient visits can have their discharge cancelled."
+                });
+            }
+
+            if (visit.Status != VisitStatus.Discharged)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Only discharged visits can have their discharge cancelled."
+                });
+            }
+
+            // Restore the visit status.
+            visit.Status = VisitStatus.Admitted;
+
+            await _context.SaveChangesAsync(cancellationToken);
+
+            return Ok(new
+            {
+                success = true,
+                message = "Discharge cancelled successfully.",
+                messageId = payload.MessageId,
+                sourcePatientId = payload.SourcePatientId,
+                visitNumber = payload.VisitNumber,
+                patientClass = visit.PatientClass.ToString(),
+                status = visit.Status.ToString()
+            });
+        }
 
         [HttpPost("change-class-to-outpatient/from-hl7")]
         [Consumes("application/json")]
