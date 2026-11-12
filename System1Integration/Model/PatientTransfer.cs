@@ -13,5 +13,8 @@
         public string NewLocation { get; set; } = string.Empty;
 
         public DateTime TransferDate { get; set; }
+
+        public bool IsCancelled { get; set; } = false;
+
     }
 }

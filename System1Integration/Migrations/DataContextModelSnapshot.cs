@@ -131,6 +131,9 @@ namespace System1Integration.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<bool>("IsCancelled")
+                        .HasColumnType("bit");
+
                     b.Property<string>("NewLocation")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
