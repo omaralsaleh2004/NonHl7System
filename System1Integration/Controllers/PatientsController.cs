@@ -274,7 +274,8 @@ namespace System1Integration.Controllers
                 }
 
                 // 8. Check processing status.
-                if (middlewareResult.Status != MessageStatus.Completed)
+                if (middlewareResult.Status != MessageStatus.Pending &&
+                 middlewareResult.Status != MessageStatus.Completed)
                 {
                     return StatusCode(502, new ResponseMessageDto
                     {
@@ -282,7 +283,7 @@ namespace System1Integration.Controllers
                         MessageType = "ADT^A04",
                         Status = MessageStatus.Failed,
                         Message = middlewareResult.Message ??
-                            "Patient registration failed."
+                            "Message publishing failed."
                     });
                 }
 
@@ -291,8 +292,10 @@ namespace System1Integration.Controllers
                 {
                     MessageId = messageId,
                     MessageType = "ADT^A04",
-                    Status = MessageStatus.Completed,
-                    Message = "Patient registered successfully."
+                    Status = middlewareResult.Status == MessageStatus.Pending
+                      ? MessageStatus.Pending
+                     : MessageStatus.Completed,
+                    Message = middlewareResult.Message
                 });
             }
             catch (HttpRequestException)
