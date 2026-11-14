@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json.Serialization;
 using System1Integration.Data;
+using System1Integration.Messaging;
+using System1Integration.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -19,6 +21,11 @@ builder.Services.AddDbContext<DataContext>(options =>
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 
+builder.Services.AddSingleton<RabbitMqConnection>();
+builder.Services.AddHostedService<JsonRabbitMqConsumer>();
+builder.Services.AddScoped<PatientIntegrationService>();
+builder.Services.AddSingleton<JsonMessageRouter>();
+builder.Services.AddScoped<JsonMessageDispatcher>();
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
