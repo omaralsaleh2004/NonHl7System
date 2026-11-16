@@ -33,7 +33,7 @@ public class JsonMessageRouter
                 DeserializeMessage<DischargePatientMessageDto>(json),
 
             "ADT^A04" =>
-            DeserializeMessage<IntegrationMessageDto>(json),
+            DeserializeMessage<IntegrationRequestDto>(json),
 
             "ADT^A06" =>
             DeserializeMessage<ChangePatientClassMessageDto>(json),
