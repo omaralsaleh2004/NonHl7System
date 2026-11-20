@@ -27,7 +27,7 @@ public class JsonRabbitMqConsumer : BackgroundService
         var channel = await connection.CreateChannelAsync();
 
         await channel.QueueDeclareAsync(
-            queue: "json-queue",
+            queue: "system1-json-queue",
             durable: true,
             exclusive: false,
             autoDelete: false,
@@ -85,11 +85,11 @@ public class JsonRabbitMqConsumer : BackgroundService
         };
 
         await channel.BasicConsumeAsync(
-            queue: "json-queue",
+            queue: "system1-json-queue",
             autoAck: false,
             consumer: consumer);
 
-        Console.WriteLine("System1 is listening to json-queue.");
+        Console.WriteLine("System1 is listening to system1-json-queue.");
 
         await Task.Delay(
             Timeout.Infinite,
