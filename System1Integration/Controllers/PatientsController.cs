@@ -21,11 +21,11 @@ namespace System1Integration.Controllers
         public PatientsController(
             DataContext context,
             IConfiguration configuration,
-            HttpClient httpClient, PatientIntegrationService patientIntegrationService)
+             IHttpClientFactory httpClient, PatientIntegrationService patientIntegrationService)
         {
             _context = context;
             _configuration = configuration;
-            _httpClient = httpClient;
+            _httpClient = httpClient.CreateClient("Middleware");
             _patientIntegrationService = patientIntegrationService;
         }
 

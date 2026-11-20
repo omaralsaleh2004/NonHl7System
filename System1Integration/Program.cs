@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json.Serialization;
+using System1Integration.Controllers;
 using System1Integration.Data;
 using System1Integration.Messaging;
 using System1Integration.Services;
@@ -10,7 +11,10 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
 
-builder.Services.AddHttpClient();
+builder.Services.AddHttpClient("Middleware", client =>
+{
+    client.DefaultRequestHeaders.Add("X-System-Id", "System1");
+});
 
 builder.Services.AddDbContext<DataContext>(options =>
     options.UseSqlServer(
