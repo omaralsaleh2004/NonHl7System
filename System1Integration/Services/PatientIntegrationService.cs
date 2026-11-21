@@ -36,7 +36,7 @@ namespace System1Integration.Services
                     cancellationToken);
 
             if (existingPatient != null)
-                return (true, "Patient already exists.");
+                return (false, "Patient already exists.");
 
             var existingVisit = await _context.PatientVisits
                 .AnyAsync(

@@ -30,6 +30,7 @@ builder.Services.AddHostedService<JsonRabbitMqConsumer>();
 builder.Services.AddScoped<PatientIntegrationService>();
 builder.Services.AddSingleton<JsonMessageRouter>();
 builder.Services.AddScoped<JsonMessageDispatcher>();
+builder.Services.AddSingleton<IntegrationConfirmationPublisher>();
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
