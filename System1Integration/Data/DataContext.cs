@@ -22,6 +22,10 @@ namespace System1Integration.Data
 
         public DbSet<PatientTransfer> PatientTransfers { get; set; }
 
+        public DbSet<Order> Orders { get; set; }
+
+        public DbSet<OrderDetail> OrderDetails { get; set; }
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
@@ -46,9 +50,33 @@ namespace System1Integration.Data
 
             modelBuilder.Entity<PatientTransfer>()
              .HasOne(t => t.PatientVisit)
-            .WithMany(v =>v.Transfers)
+            .WithMany(v => v.Transfers)
             .HasForeignKey(t => t.PatientVisitId)
             .OnDelete(DeleteBehavior.Restrict);
+
+            // Store OrderPriority as a string.
+            modelBuilder.Entity<Order>()
+                .Property(o => o.Priority)
+                .HasConversion<string>();
+
+            // Store OrderStatus as a string.
+            modelBuilder.Entity<Order>()
+                .Property(o => o.Status)
+                .HasConversion<string>();
+
+            // Order → PatientVisit relationship.
+            modelBuilder.Entity<Order>()
+                .HasOne(o => o.PatientVisit)
+                .WithMany(v => v.Orders)
+                .HasForeignKey(o => o.PatientVisitId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Order → OrderDetail relationship.
+            modelBuilder.Entity<OrderDetail>()
+                .HasOne(d => d.Order)
+                .WithMany(o => o.OrderDetails)
+                .HasForeignKey(d => d.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
 
         }
     }

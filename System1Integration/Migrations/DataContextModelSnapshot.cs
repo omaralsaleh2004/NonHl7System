@@ -47,6 +47,76 @@ namespace System1Integration.Migrations
                     b.ToTable("Doctors");
                 });
 
+            modelBuilder.Entity("System1Integration.Model.Order", b =>
+                {
+                    b.Property<int>("OrderId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("OrderId"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("OrderDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("OrderingDoctorId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PatientVisitId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Priority")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SourceOrderId")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("OrderId");
+
+                    b.HasIndex("OrderingDoctorId");
+
+                    b.HasIndex("PatientVisitId");
+
+                    b.ToTable("Orders");
+                });
+
+            modelBuilder.Entity("System1Integration.Model.OrderDetail", b =>
+                {
+                    b.Property<int>("OrderDetailId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("OrderDetailId"));
+
+                    b.Property<string>("Instructions")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("OrderId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("TestCode")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("TestName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("OrderDetailId");
+
+                    b.HasIndex("OrderId");
+
+                    b.ToTable("OrderDetails");
+                });
+
             modelBuilder.Entity("System1Integration.Model.PateintContact", b =>
                 {
                     b.Property<int>("PateintContactId")
@@ -266,6 +336,34 @@ namespace System1Integration.Migrations
                     b.ToTable("ResponseMessages");
                 });
 
+            modelBuilder.Entity("System1Integration.Model.Order", b =>
+                {
+                    b.HasOne("System1Integration.Model.Doctor", "OrderingDoctor")
+                        .WithMany()
+                        .HasForeignKey("OrderingDoctorId");
+
+                    b.HasOne("System1Integration.Model.PatientVisit", "PatientVisit")
+                        .WithMany("Orders")
+                        .HasForeignKey("PatientVisitId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("OrderingDoctor");
+
+                    b.Navigation("PatientVisit");
+                });
+
+            modelBuilder.Entity("System1Integration.Model.OrderDetail", b =>
+                {
+                    b.HasOne("System1Integration.Model.Order", "Order")
+                        .WithMany("OrderDetails")
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Order");
+                });
+
             modelBuilder.Entity("System1Integration.Model.PateintContact", b =>
                 {
                     b.HasOne("System1Integration.Model.Patient", "Patient")
@@ -305,6 +403,11 @@ namespace System1Integration.Migrations
                     b.Navigation("Patient");
                 });
 
+            modelBuilder.Entity("System1Integration.Model.Order", b =>
+                {
+                    b.Navigation("OrderDetails");
+                });
+
             modelBuilder.Entity("System1Integration.Model.Patient", b =>
                 {
                     b.Navigation("Visits");
@@ -312,6 +415,8 @@ namespace System1Integration.Migrations
 
             modelBuilder.Entity("System1Integration.Model.PatientVisit", b =>
                 {
+                    b.Navigation("Orders");
+
                     b.Navigation("Transfers");
                 });
 #pragma warning restore 612, 618

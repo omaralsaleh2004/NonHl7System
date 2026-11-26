@@ -30,6 +30,321 @@ namespace System1Integration.Controllers
         }
 
 
+
+        [HttpPost("orders/{sourceOrderId}/change")]
+        public async Task<IActionResult> ChangeOrder(
+            string sourceOrderId,
+            [FromBody] ChangeOrderPayloadDto payload,
+            CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(sourceOrderId))
+                return BadRequest("Source order ID is required.");
+
+            if (payload == null)
+                return BadRequest("Order data is required.");
+
+            if (payload.OrderDetails == null || !payload.OrderDetails.Any())
+                return BadRequest("At least one order detail is required.");
+
+            if (string.IsNullOrWhiteSpace(payload.PatientSourceId))
+                return BadRequest("Patient ID is required.");
+
+            if (string.IsNullOrWhiteSpace(payload.VisitNumber))
+                return BadRequest("Visit number is required.");
+
+            if (payload.OrderDate == default)
+                return BadRequest("Order date is required.");
+
+            var messageId = Guid.NewGuid().ToString();
+
+            var integrationRequest = new ChangeOrderIntegrationRequestDto
+            {
+                MessageId = messageId,
+                MessageType = "ORM^O01",
+                Order = payload
+            };
+
+            // Use the route ID and enforce the XO control code.
+            integrationRequest.Order.SourceOrderId = sourceOrderId;
+            integrationRequest.Order.OrderControl = "XO";
+
+            var integrationMessage = new ChangeOrderIntegrationMessageDto
+            {
+                MessageType = "ORM^O01",
+                Payload = integrationRequest
+            };
+
+            var middlewareUrl = _configuration["IntegrationMiddleware:Url"];
+
+            if (string.IsNullOrWhiteSpace(middlewareUrl))
+                return StatusCode(500, "Middleware URL is not configured.");
+
+            try
+            {
+                var response = await _httpClient.PostAsJsonAsync(
+                    $"{middlewareUrl.TrimEnd('/')}/api/Integration/json",
+                    integrationMessage,
+                    cancellationToken);
+
+                var responseContent =
+                    await response.Content.ReadAsStringAsync(cancellationToken);
+
+                var result = JsonSerializer.Deserialize<ResponseMessageDto>(
+                    responseContent,
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+                if (result == null)
+                    return StatusCode(502, "Invalid response received from Middleware.");
+
+                if (!response.IsSuccessStatusCode)
+                    return StatusCode((int)response.StatusCode, result);
+
+                if (result.MessageId != messageId)
+                    return StatusCode(502, "Middleware returned a mismatched MessageId.");
+
+                if (result.Status != MessageStatus.Pending &&
+                    result.Status != MessageStatus.Completed)
+                {
+                    return StatusCode(502, result);
+                }
+
+                return Ok(result);
+            }
+            catch (HttpRequestException ex)
+            {
+                return StatusCode(503, $"Unable to reach Middleware: {ex.Message}");
+            }
+            catch (JsonException ex)
+            {
+                return StatusCode(502, $"Unable to read Middleware response: {ex.Message}");
+            }
+        }
+
+
+        [HttpPost("orders/{sourceOrderId}/discontinue")]
+        public async Task<IActionResult> DiscontinueOrder(
+    string sourceOrderId,
+    CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(sourceOrderId))
+                return BadRequest("Source order ID is required.");
+
+            var messageId = Guid.NewGuid().ToString();
+
+            var integrationRequest = new DiscontinueOrderIntegrationRequestDto
+            {
+                MessageId = messageId,
+                MessageType = "ORM^O01",
+                Order = new DiscontinueOrderPayloadDto
+                {
+                    SourceOrderId = sourceOrderId
+                }
+            };
+
+            var integrationMessage = new DiscontinueOrderIntegrationMessageDto
+            {
+                MessageType = "ORM^O01",
+                Payload = integrationRequest
+            };
+
+            var middlewareUrl = _configuration["IntegrationMiddleware:Url"];
+
+            if (string.IsNullOrWhiteSpace(middlewareUrl))
+                return StatusCode(500, "Middleware URL is not configured.");
+
+            try
+            {
+                var response = await _httpClient.PostAsJsonAsync(
+                    $"{middlewareUrl.TrimEnd('/')}/api/Integration/json",
+                    integrationMessage,
+                    cancellationToken);
+
+                var responseContent =
+                    await response.Content.ReadAsStringAsync(cancellationToken);
+
+                var result = JsonSerializer.Deserialize<ResponseMessageDto>(
+                    responseContent,
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+                if (result == null)
+                    return StatusCode(502, "Invalid response received from Middleware.");
+
+                if (!response.IsSuccessStatusCode)
+                    return StatusCode((int)response.StatusCode, result);
+
+                if (result.MessageId != messageId)
+                    return StatusCode(502, "Middleware returned a mismatched MessageId.");
+
+                if (result.Status != MessageStatus.Pending &&
+                    result.Status != MessageStatus.Completed)
+                    return StatusCode(502, result);
+
+                return Ok(result);
+            }
+            catch (HttpRequestException ex)
+            {
+                return StatusCode(503, $"Unable to reach Middleware: {ex.Message}");
+            }
+            catch (JsonException ex)
+            {
+                return StatusCode(502, $"Unable to read Middleware response: {ex.Message}");
+            }
+        }
+
+        [HttpPost("orders/{sourceOrderId}/cancel")]
+        public async Task<IActionResult> CancelOrder(
+    string sourceOrderId,
+    CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(sourceOrderId))
+                return BadRequest("Source order ID is required.");
+
+            var messageId = Guid.NewGuid().ToString();
+
+            var integrationRequest = new CancelOrderIntegrationRequestDto
+            {
+                MessageId = messageId,
+                MessageType = "ORM^O01",
+                Order = new CancelOrderPayloadDto
+                {
+                    SourceOrderId = sourceOrderId
+                }
+            };
+
+            var integrationMessage = new CancelOrderIntegrationMessageDto
+            {
+                MessageType = "ORM^O01",
+                Payload = integrationRequest
+            };
+
+            var middlewareUrl = _configuration["IntegrationMiddleware:Url"];
+
+            if (string.IsNullOrWhiteSpace(middlewareUrl))
+                return StatusCode(500, "Middleware URL is not configured.");
+
+            try
+            {
+                var response = await _httpClient.PostAsJsonAsync(
+                    $"{middlewareUrl.TrimEnd('/')}/api/Integration/json",
+                    integrationMessage,
+                    cancellationToken);
+
+                var responseContent =
+                    await response.Content.ReadAsStringAsync(cancellationToken);
+
+                var result = JsonSerializer.Deserialize<ResponseMessageDto>(
+                    responseContent,
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+                if (result == null)
+                    return StatusCode(502, "Invalid response received from Middleware.");
+
+                if (!response.IsSuccessStatusCode)
+                    return StatusCode((int)response.StatusCode, result);
+
+                if (result.MessageId != messageId)
+                    return StatusCode(502, "Middleware returned a mismatched MessageId.");
+
+                if (result.Status != MessageStatus.Pending &&
+                    result.Status != MessageStatus.Completed)
+                    return StatusCode(502, result);
+
+                return Ok(result);
+            }
+            catch (HttpRequestException ex)
+            {
+                return StatusCode(503, $"Unable to reach Middleware: {ex.Message}");
+            }
+            catch (JsonException ex)
+            {
+                return StatusCode(502, $"Unable to read Middleware response: {ex.Message}");
+            }
+        }
+
+        [HttpPost("orders")]
+        public async Task<IActionResult> CreateOrder(
+    [FromBody] OrderPayloadDto order,
+    CancellationToken cancellationToken)
+        {
+            if (order == null)
+                return BadRequest("Order data is required.");
+
+            if (order.OrderDetails == null || !order.OrderDetails.Any())
+                return BadRequest("At least one order detail is required.");
+
+            var messageId = Guid.NewGuid().ToString();
+
+            var integrationRequest = new OrderIntegrationRequestDto
+            {
+                MessageId = messageId,
+                MessageType = "ORM^O01",
+                Order = order
+            };
+
+            var integrationMessage = new OrderIntegrationMessageDto
+            {
+                MessageType = "ORM^O01",
+                Payload = integrationRequest
+            };
+
+            var middlewareUrl = _configuration["IntegrationMiddleware:Url"];
+
+            if (string.IsNullOrWhiteSpace(middlewareUrl))
+                return StatusCode(
+                    StatusCodes.Status500InternalServerError,
+                    "Middleware URL is not configured.");
+
+            try
+            {
+                var response = await _httpClient.PostAsJsonAsync(
+                    $"{middlewareUrl.TrimEnd('/')}/api/Integration/json",
+                    integrationMessage,
+                    cancellationToken);
+
+                var responseContent = await response.Content.ReadAsStringAsync(
+                    cancellationToken);
+
+                var result = JsonSerializer.Deserialize<ResponseMessageDto>(
+                    responseContent,
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+                if (result == null)
+                    return StatusCode(
+                        StatusCodes.Status502BadGateway,
+                        "Invalid response received from Middleware.");
+
+                if (!response.IsSuccessStatusCode)
+                    return StatusCode((int)response.StatusCode, result);
+
+                if (result.MessageId != messageId)
+                    return StatusCode(
+                        StatusCodes.Status502BadGateway,
+                        "Middleware returned a mismatched MessageId.");
+
+                if (result.Status != MessageStatus.Pending &&
+                     result.Status != MessageStatus.Completed)
+                {
+                    return StatusCode(
+                        StatusCodes.Status502BadGateway,
+                        result);
+                }
+
+                return Ok(result);
+            }
+            catch (HttpRequestException ex)
+            {
+                return StatusCode(
+                    StatusCodes.Status503ServiceUnavailable,
+                    $"Unable to reach Middleware: {ex.Message}");
+            }
+            catch (JsonException ex)
+            {
+                return StatusCode(
+                    StatusCodes.Status502BadGateway,
+                    $"Unable to read Middleware response: {ex.Message}");
+            }
+        }
+
         [HttpPost("admit")]
         [Consumes("application/json")]
         [Produces("application/json")]

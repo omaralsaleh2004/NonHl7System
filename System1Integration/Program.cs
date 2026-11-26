@@ -26,7 +26,7 @@ builder.Services.AddDbContext<DataContext>(options =>
 builder.Services.AddOpenApi();
 
 builder.Services.AddSingleton<RabbitMqConnection>();
-builder.Services.AddHostedService<JsonRabbitMqConsumer>();
+builder.Services.AddHostedService<AdtJsonConsumer>();
 builder.Services.AddScoped<PatientIntegrationService>();
 builder.Services.AddSingleton<JsonMessageRouter>();
 builder.Services.AddScoped<JsonMessageDispatcher>();

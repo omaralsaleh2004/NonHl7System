@@ -9,13 +9,13 @@ using System1Integration.Dto;
 
 namespace System1Integration.Messaging;
 
-public class JsonRabbitMqConsumer : BackgroundService
+public class AdtJsonConsumer : BackgroundService
 {
     private readonly RabbitMqConnection _connection;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IntegrationConfirmationPublisher _confirmationPublisher;
 
-    public JsonRabbitMqConsumer(
+    public AdtJsonConsumer(
         RabbitMqConnection connection,
         IServiceScopeFactory scopeFactory,
         IntegrationConfirmationPublisher confirmationPublisher)
@@ -34,7 +34,7 @@ public class JsonRabbitMqConsumer : BackgroundService
             await connection.CreateChannelAsync();
 
         await channel.QueueDeclareAsync(
-            queue: "system1-json-queue",
+            queue: "system1-adt-json",
             durable: true,
             exclusive: false,
             autoDelete: false,
@@ -192,13 +192,13 @@ public class JsonRabbitMqConsumer : BackgroundService
         };
 
         await channel.BasicConsumeAsync(
-            queue: "system1-json-queue",
+            queue: "system1-adt-json",
             autoAck: false,
             consumer: consumer,
             cancellationToken: stoppingToken);
 
         Console.WriteLine(
-            "System1 is listening to system1-json-queue.");
+            "System1 is listening to system1-adt-json.");
 
         await Task.Delay(
             Timeout.Infinite,
