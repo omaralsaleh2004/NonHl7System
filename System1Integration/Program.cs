@@ -31,6 +31,8 @@ builder.Services.AddScoped<PatientIntegrationService>();
 builder.Services.AddSingleton<JsonMessageRouter>();
 builder.Services.AddScoped<JsonMessageDispatcher>();
 builder.Services.AddSingleton<IntegrationConfirmationPublisher>();
+builder.Services.AddScoped<OrderIntegrationService>();
+builder.Services.AddHostedService<OrmJsonConsumer>();
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.

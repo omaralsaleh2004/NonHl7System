@@ -7,13 +7,16 @@ public class JsonMessageDispatcher
 {
     private readonly JsonMessageRouter _router;
     private readonly PatientIntegrationService _patientService;
+    private readonly OrderIntegrationService _orderService;
 
     public JsonMessageDispatcher(
         JsonMessageRouter router,
-        PatientIntegrationService patientService)
+        PatientIntegrationService patientService,
+        OrderIntegrationService orderService)
     {
         _router = router;
         _patientService = patientService;
+        _orderService = orderService;
     }
 
     public async Task<(bool Success, string Message)> DispatchAsync(
@@ -76,6 +79,10 @@ public class JsonMessageDispatcher
 
                     _ => (false, "Unsupported cancellation message type.")
                 };
+
+            case OrderIntegrationMessageDto order:
+                return await _orderService.ProcessOrderAsync(
+                    order, cancellationToken);
 
             default:
                 return (false, "Unsupported message type.");

@@ -1,12 +1,23 @@
-﻿using System.Text.Json;
+﻿
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System1Integration.Dto;
 
 namespace System1Integration.Messaging;
 
 public class JsonMessageRouter
 {
-    private readonly JsonSerializerOptions _options =
-        new(JsonSerializerDefaults.Web);
+    private readonly JsonSerializerOptions _options = CreateOptions();
+
+    private static JsonSerializerOptions CreateOptions()
+    {
+        var options = new JsonSerializerOptions(
+            JsonSerializerDefaults.Web);
+
+        options.Converters.Add(new JsonStringEnumConverter());
+
+        return options;
+    }
 
     public object Deserialize(string json)
     {
@@ -33,16 +44,16 @@ public class JsonMessageRouter
                 DeserializeMessage<DischargePatientMessageDto>(json),
 
             "ADT^A04" =>
-            DeserializeMessage<IntegrationRequestDto>(json),
+                DeserializeMessage<IntegrationRequestDto>(json),
 
             "ADT^A06" =>
-            DeserializeMessage<ChangePatientClassMessageDto>(json),
+                DeserializeMessage<ChangePatientClassMessageDto>(json),
 
             "ADT^A07" =>
                 DeserializeMessage<ChangePatientClassMessageDto>(json),
 
             "ADT^A08" =>
-            DeserializeMessage<UpdatePatientMessageDto>(json),
+                DeserializeMessage<UpdatePatientMessageDto>(json),
 
             "ADT^A11" =>
                 DeserializeMessage<CancelVisitMessageDto>(json),
@@ -51,7 +62,10 @@ public class JsonMessageRouter
                 DeserializeMessage<CancelVisitMessageDto>(json),
 
             "ADT^A13" =>
-            DeserializeMessage<CancelVisitMessageDto>(json),
+                DeserializeMessage<CancelVisitMessageDto>(json),
+
+            "ORM^O01" =>
+                DeserializeMessage<OrderIntegrationMessageDto>(json),
 
             _ => throw new NotSupportedException(
                 $"Unsupported message type: {envelope.MessageType}")

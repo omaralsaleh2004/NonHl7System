@@ -10,6 +10,7 @@ namespace System1Integration.Dto
         public string VisitNumber { get; set; } = string.Empty;
 
         public string? OrderingDoctorExternalId { get; set; }
+        public string OrderControl { get; set; } = "NW";
 
         public DateTime OrderDate { get; set; }
 
